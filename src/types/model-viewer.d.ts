@@ -44,6 +44,8 @@ declare module "react" {
           exposure?: string;
           "interaction-prompt"?: string;
           "touch-action"?: string;
+          loading?: "auto" | "lazy" | "eager";
+          reveal?: "auto" | "manual";
         },
         ModelViewerElement
       >;

@@ -42,7 +42,28 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
   const [ar3AcidMode, setAr3AcidMode] = useState<"hno3" | "ch3cooh" | "both">("both");
   const [ar4ViewMode, setAr4ViewMode] = useState<"titration" | "single">("titration");
   const [activeCameraPreset, setActiveCameraPreset] = useState<string>("full");
+  const [isIOS, setIsIOS] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
   const pendingSeekRef = useRef<number | null>(null);
+
+  // Detect iOS / iPadOS (including iPadOS 13+ desktop UA) and compact mobile portrait viewports
+  useEffect(() => {
+    const ua = navigator.userAgent || "";
+    const iosDevice =
+      (/iPad|iPhone|iPod/.test(ua) && !("MSStream" in window)) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    setIsIOS(iosDevice);
+
+    const mq = window.matchMedia("(max-width: 639px)");
+    const updateCompact = () => setIsCompactViewport(mq.matches);
+    updateCompact();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", updateCompact);
+      return () => mq.removeEventListener("change", updateCompact);
+    }
+    mq.addListener(updateCompact);
+    return () => mq.removeListener(updateCompact);
+  }, []);
 
   // Client-only import of <model-viewer>
   useEffect(() => {
@@ -61,12 +82,19 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
 
   // Reset playback state when switching modules
   useEffect(() => {
+    const compact = typeof window !== "undefined" && window.innerWidth < 640;
     const initialOrbit =
       moduleData.id === "ar1"
-        ? "0deg 74deg 0.72m"
+        ? compact
+          ? "0deg 74deg 0.80m"
+          : "0deg 74deg 0.72m"
         : moduleData.id === "ar3"
-          ? "0deg 72deg 0.62m"
-          : moduleData.cameraOrbit;
+          ? compact
+            ? "0deg 72deg 0.78m"
+            : "0deg 72deg 0.62m"
+          : moduleData.id === "ar4" && compact
+            ? "16deg 76deg 1.30m"
+            : moduleData.cameraOrbit;
     const initialTarget =
       moduleData.id === "ar1"
         ? "0m 0.168m 0m"
@@ -245,14 +273,27 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     el.setAttribute("field-of-view", "auto");
   };
 
-  const defaultCameraOrbit =
-    moduleData.id === "ar1" && ar1AcidMode !== "both"
-      ? "0deg 74deg 0.72m"
-      : moduleData.id === "ar3" && ar3AcidMode !== "both"
-        ? "0deg 74deg 0.44m"
-        : moduleData.id === "ar4" && ar4ViewMode === "single"
-          ? "0deg 74deg 0.42m"
-          : moduleData.cameraOrbit;
+  const defaultCameraOrbit = (() => {
+    if (moduleData.id === "ar1") {
+      if (ar1AcidMode !== "both") {
+        return isCompactViewport ? "0deg 74deg 0.80m" : "0deg 74deg 0.72m";
+      }
+      return isCompactViewport ? "0deg 74deg 1.18m" : moduleData.cameraOrbit;
+    }
+    if (moduleData.id === "ar3") {
+      if (ar3AcidMode !== "both") {
+        return isCompactViewport ? "0deg 74deg 0.52m" : "0deg 74deg 0.44m";
+      }
+      return isCompactViewport ? "0deg 72deg 0.78m" : moduleData.cameraOrbit;
+    }
+    if (moduleData.id === "ar4") {
+      if (ar4ViewMode === "single") {
+        return isCompactViewport ? "0deg 74deg 0.50m" : "0deg 74deg 0.42m";
+      }
+      return isCompactViewport ? "16deg 76deg 1.30m" : moduleData.cameraOrbit;
+    }
+    return moduleData.cameraOrbit;
+  })();
 
   const defaultCameraTarget =
     moduleData.id === "ar1" && ar1AcidMode !== "both"
@@ -262,6 +303,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         : moduleData.id === "ar4" && ar4ViewMode === "single"
           ? "0m 0.095m 0m"
           : moduleData.cameraTarget;
+
+  // Keep default full-view camera synced if viewport orientation/width crosses mobile breakpoint
+  useEffect(() => {
+    const el = viewerRef.current;
+    if (!el || !mvReady || activeCameraPreset !== "full") return;
+    el.setAttribute("camera-orbit", defaultCameraOrbit);
+    el.setAttribute("camera-target", defaultCameraTarget);
+  }, [defaultCameraOrbit, defaultCameraTarget, mvReady, activeCameraPreset]);
 
   const handleResetCamera = () => {
     const el = viewerRef.current;
@@ -280,7 +329,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     setDuration(nextMode === "both" ? 42 : 24);
     setAr1AcidMode(nextMode);
     setIsPlaying(true);
-    const nextOrbit = nextMode === "both" ? "0deg 74deg 0.96m" : "0deg 74deg 0.72m";
+    const nextOrbit =
+      nextMode === "both"
+        ? isCompactViewport
+          ? "0deg 74deg 1.18m"
+          : "0deg 74deg 0.96m"
+        : isCompactViewport
+          ? "0deg 74deg 0.80m"
+          : "0deg 74deg 0.72m";
     const nextTarget = nextMode === "both" ? "0m 0.15m 0m" : "0m 0.168m 0m";
     applyCameraPreset("full", nextOrbit, nextTarget);
   };
@@ -292,7 +348,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     setDuration(24);
     setAr3AcidMode(nextMode);
     setIsPlaying(true);
-    const nextOrbit = nextMode === "both" ? moduleData.cameraOrbit : "0deg 74deg 0.44m";
+    const nextOrbit =
+      nextMode === "both"
+        ? isCompactViewport
+          ? "0deg 72deg 0.78m"
+          : moduleData.cameraOrbit
+        : isCompactViewport
+          ? "0deg 74deg 0.52m"
+          : "0deg 74deg 0.44m";
     const nextTarget = nextMode === "both" ? moduleData.cameraTarget : "0m 0.095m 0m";
     applyCameraPreset("full", nextOrbit, nextTarget);
   };
@@ -314,10 +377,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
   const handleActivateAR = async () => {
     const el = viewerRef.current;
     if (!el) return;
+    if (el.canActivateAR === false) {
+      setCameraMode(true);
+      return;
+    }
     try {
       await el.activateAR();
     } catch {
-      // On desktop browsers without AR, model-viewer falls back cleanly; suggest Mode Kamera
+      // On desktop/non-AR browsers, fall back cleanly to Mode Kamera
       setCameraMode(true);
     }
   };
@@ -774,7 +841,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
       <div
         ref={stageContainerRef}
         className={`relative w-full min-w-0 max-w-full select-none overflow-hidden rounded-2xl border border-[#d5e2df] bg-gradient-to-b from-[#eaf4f2] to-[#f8fbfa] shadow-sm ${
-          isFullscreen ? "fixed inset-0 z-50 h-dvh w-screen rounded-none" : "h-[340px] sm:h-[440px]"
+          isFullscreen ? "fixed inset-0 z-50 h-dvh w-screen rounded-none" : "h-[370px] sm:h-[440px] lg:h-[460px]"
         }`}
       >
         {/* Webcam fallback video layer behind model-viewer */}
@@ -800,7 +867,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               type="button"
               onClick={handleZoomIn}
               title={lang === "id" ? "Perbesar" : "Zoom In"}
-              className="compact-pill inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
               aria-label={lang === "id" ? "Perbesar model" : "Zoom in model"}
             >
               <ZoomIn className="h-4 w-4" aria-hidden="true" />
@@ -810,7 +877,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               type="button"
               onClick={handleResetCamera}
               title={lang === "id" ? "Reset Kamera" : "Reset Camera"}
-              className="compact-pill inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
               aria-label={lang === "id" ? "Reset kamera" : "Reset camera"}
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -828,7 +895,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                     ? "Layar penuh"
                     : "Fullscreen"
               }
-              className="compact-pill inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
             >
               {isFullscreen ? (
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />
@@ -856,12 +923,17 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             ref={(node) => {
               viewerRef.current = node;
             }}
+            className="absolute inset-0 h-full w-full"
+            style={{ width: "100%", height: "100%" }}
             src={activeGlbSrc}
             ios-src={activeUsdzSrc}
             alt={moduleData.title[lang]}
             ar
             ar-modes="webxr scene-viewer quick-look"
             ar-scale="auto"
+            loading="eager"
+            reveal="auto"
+            environment-image="neutral"
             camera-controls
             autoplay
             shadow-intensity="1"
@@ -870,6 +942,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             camera-target={defaultCameraTarget}
             touch-action="pan-y"
           >
+            {/* Suppress model-viewer's built-in AR button so our custom Android/iOS Quick Look CTA handles activation cleanly */}
+            <button
+              slot="ar-button"
+              type="button"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
             {moduleData.id === "ar1" && ar1Metrics && (
               <>
                 {/* Dedicated single-beaker billboards (centered at x = 0) */}
@@ -1213,37 +1293,58 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               : "Drag to orbit · Pinch to zoom"}
           </span>
 
-          <button
-            type="button"
-            onClick={handleActivateAR}
-            className="pointer-events-auto inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#0d6e5c] px-4 py-2 text-xs font-semibold whitespace-nowrap text-white shadow-md hover:bg-[#095446]"
-          >
-            <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{lang === "id" ? "Lihat di AR" : "View in AR"}</span>
-            <span className="hidden sm:inline">
-              {lang === "id" ? "Lihat di AR (Android / iOS)" : "View in AR (Android / iOS)"}
-            </span>
-          </button>
+          {isIOS ? (
+            <a
+              rel="ar"
+              href={activeUsdzSrc}
+              className="touch-target pointer-events-auto inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#0d6e5c] px-4 py-2 text-xs font-semibold whitespace-nowrap text-white shadow-md hover:bg-[#095446]"
+            >
+              {/* Apple iOS AR Quick Look requires an <img> child inside <a rel="ar"> */}
+              <img
+                src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                alt=""
+                aria-hidden="true"
+                className="sr-only"
+              />
+              <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{lang === "id" ? "Lihat di AR" : "View in AR"}</span>
+              <span className="hidden sm:inline">
+                {lang === "id" ? "Lihat di AR (iOS Quick Look)" : "View in AR (iOS Quick Look)"}
+              </span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleActivateAR}
+              className="pointer-events-auto inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#0d6e5c] px-4 py-2 text-xs font-semibold whitespace-nowrap text-white shadow-md hover:bg-[#095446]"
+            >
+              <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{lang === "id" ? "Lihat di AR" : "View in AR"}</span>
+              <span className="hidden sm:inline">
+                {lang === "id" ? "Lihat di AR (Android / iOS)" : "View in AR (Android / iOS)"}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Viewer mode & camera mode bar (outside canvas so 3D view stays unobstructed) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d5e2df] bg-white px-3 py-2 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d5e2df] bg-white p-2.5 shadow-sm sm:px-3">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {moduleData.id === "ar1" && (
             <div
               role="group"
               aria-label={lang === "id" ? "Pilih reaksi asam AR 1" : "Select AR 1 acid reaction"}
-              className="inline-flex min-h-[36px] flex-wrap items-center gap-0.5 rounded-2xl border border-[#d5e2df] bg-[#f4f7f6] p-0.5 sm:rounded-full"
+              className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto"
             >
               <button
                 type="button"
                 onClick={() => selectAr1Mode("hno3")}
                 aria-pressed={ar1AcidMode === "hno3"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar1AcidMode === "hno3"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "1. Asam Kuat (HNO₃)" : "1. Strong Acid (HNO₃)"}
@@ -1252,10 +1353,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => selectAr1Mode("ch3cooh")}
                 aria-pressed={ar1AcidMode === "ch3cooh"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar1AcidMode === "ch3cooh"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "2. Asam Lemah (CH₃COOH)" : "2. Weak Acid (CH₃COOH)"}
@@ -1264,10 +1365,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => selectAr1Mode("both")}
                 aria-pressed={ar1AcidMode === "both"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar1AcidMode === "both"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "Bandingkan 2 Gelas" : "Compare 2 Beakers"}
@@ -1279,7 +1380,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             <div
               role="group"
               aria-label={lang === "id" ? "Pilih asam Brønsted–Lowry" : "Select Brønsted–Lowry acid"}
-              className="inline-flex min-h-[36px] items-center rounded-full border border-[#d5e2df] bg-[#f4f7f6] p-0.5"
+              className="flex flex-wrap items-center gap-1.5"
             >
               <button
                 type="button"
@@ -1289,10 +1390,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   onAr2AcidChange?.("hno3");
                 }}
                 aria-pressed={ar2AcidMode === "hno3"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar2AcidMode === "hno3"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 HNO₃ + H₂O
@@ -1305,10 +1406,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   onAr2AcidChange?.("ch3cooh");
                 }}
                 aria-pressed={ar2AcidMode === "ch3cooh"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar2AcidMode === "ch3cooh"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 CH₃COOH + H₂O (⇌)
@@ -1320,16 +1421,16 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             <div
               role="group"
               aria-label={lang === "id" ? "Pilih reaksi CaCO₃ AR 3" : "Select AR 3 CaCO₃ reaction"}
-              className="inline-flex min-h-[36px] flex-wrap items-center gap-0.5 rounded-2xl border border-[#d5e2df] bg-[#f4f7f6] p-0.5 sm:rounded-full"
+              className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto"
             >
               <button
                 type="button"
                 onClick={() => selectAr3Mode("hno3")}
                 aria-pressed={ar3AcidMode === "hno3"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar3AcidMode === "hno3"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "1. CaCO₃ + HNO₃" : "1. CaCO₃ + HNO₃"}
@@ -1338,10 +1439,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => selectAr3Mode("ch3cooh")}
                 aria-pressed={ar3AcidMode === "ch3cooh"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar3AcidMode === "ch3cooh"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "2. CaCO₃ + CH₃COOH" : "2. CaCO₃ + CH₃COOH"}
@@ -1350,10 +1451,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => selectAr3Mode("both")}
                 aria-pressed={ar3AcidMode === "both"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar3AcidMode === "both"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "Bandingkan 2 Tabung" : "Compare 2 Tubes"}
@@ -1365,20 +1466,24 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             <div
               role="group"
               aria-label={lang === "id" ? "Mode tampilan titrasi" : "Titration view mode"}
-              className="inline-flex min-h-[36px] items-center rounded-full border border-[#d5e2df] bg-[#f4f7f6] p-0.5"
+              className="flex flex-wrap items-center gap-1.5"
             >
               <button
                 type="button"
                 onClick={() => {
                   pendingSeekRef.current = 0;
                   setAr4ViewMode("titration");
-                  applyCameraPreset("full", moduleData.cameraOrbit, moduleData.cameraTarget);
+                  applyCameraPreset(
+                    "full",
+                    isCompactViewport ? "16deg 76deg 1.30m" : moduleData.cameraOrbit,
+                    moduleData.cameraTarget
+                  );
                 }}
                 aria-pressed={ar4ViewMode === "titration"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar4ViewMode === "titration"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "Simulasi Titrasi" : "Titration Sim"}
@@ -1388,13 +1493,17 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 onClick={() => {
                   pendingSeekRef.current = 0;
                   setAr4ViewMode("single");
-                  applyCameraPreset("single-mech", "0deg 74deg 0.42m", "0m 0.095m 0m");
+                  applyCameraPreset(
+                    "single-mech",
+                    isCompactViewport ? "0deg 74deg 0.50m" : "0deg 74deg 0.42m",
+                    "0m 0.095m 0m"
+                  );
                 }}
                 aria-pressed={ar4ViewMode === "single"}
-                className={`compact-pill rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition sm:rounded-full ${
                   ar4ViewMode === "single"
-                    ? "bg-[#0d6e5c] text-white shadow-xs"
-                    : "text-[#4a6660] hover:text-[#102a24]"
+                    ? "border-[#0d6e5c] bg-[#0d6e5c] text-white shadow-xs"
+                    : "border-[#d5e2df] bg-[#f4f7f6] text-[#102a24] hover:bg-[#e6f4f1]"
                 }`}
               >
                 {lang === "id" ? "Mekanisme 1 Molekul" : "Single Reaction"}
@@ -1406,7 +1515,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             type="button"
             onClick={() => setCameraMode((v) => !v)}
             aria-pressed={cameraMode}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition sm:rounded-full ${
               cameraMode
                 ? "border-[#0d6e5c] bg-[#0d6e5c] text-white"
                 : "border-[#d5e2df] bg-[#f8fbfa] text-[#102a24] hover:bg-[#e6f4f1]"
@@ -1530,7 +1639,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   applyCameraPreset("ar1-s1", "-8deg 76deg 0.46m", "-0.155m 0.12m 0m");
                 }
               }}
-              className="mt-2 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100"
             >
               <Play className="h-3 w-3" aria-hidden="true" />
               <span>
@@ -1613,7 +1722,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   applyCameraPreset("ar1-s2", "8deg 76deg 0.46m", "0.155m 0.12m 0m");
                 }
               }}
-              className="mt-2 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <Play className="h-3 w-3" aria-hidden="true" />
               <span>
@@ -1682,7 +1791,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   applyCameraPreset("full", "0deg 74deg 0.44m", "0m 0.095m 0m");
                 }
               }}
-              className="mt-2 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100"
             >
               <Play className="h-3 w-3" aria-hidden="true" />
               <span>
@@ -1743,7 +1852,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   applyCameraPreset("full", "0deg 74deg 0.44m", "0m 0.095m 0m");
                 }
               }}
-              className="mt-2 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <Play className="h-3 w-3" aria-hidden="true" />
               <span>
@@ -1822,7 +1931,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             type="button"
             onClick={handleResetCamera}
             aria-pressed={activeCameraPreset === "full"}
-            className={`compact-pill min-h-[34px] rounded-full px-3 py-1 text-xs font-semibold transition ${
+            className={`min-h-[40px] rounded-full px-3 py-1.5 text-xs font-semibold transition ${
               activeCameraPreset === "full"
                 ? "bg-[#0d6e5c] text-white"
                 : "border border-[#d5e2df] bg-[#f8fbfa] text-[#102a24] hover:bg-[#e6f4f1]"
@@ -1840,7 +1949,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   applyCameraPreset(st.id, st.cameraOrbit!, st.cameraTarget!);
                 }}
                 aria-pressed={activeCameraPreset === st.id}
-                className={`compact-pill min-h-[34px] rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`min-h-[40px] rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                   activeCameraPreset === st.id
                     ? "bg-[#0d6e5c] text-white"
                     : "border border-[#d5e2df] bg-[#f8fbfa] text-[#102a24] hover:bg-[#e6f4f1]"

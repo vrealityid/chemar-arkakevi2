@@ -124,6 +124,16 @@ def patch_usdz_transparency(usdz_path: str) -> dict[str, float]:
         stage = Usd.Stage.Open(root_layer_path)
         stage.SetFramesPerSecond(float(SIM_FPS))
         stage.SetTimeCodesPerSecond(float(SIM_FPS))
+
+        # Remove Blender's exported World DomeLight (references unsupported .exr & darkens iOS AR Quick Look)
+        lights_to_remove = [
+            prim.GetPath()
+            for prim in stage.Traverse()
+            if prim.GetTypeName() in ("DomeLight", "DistantLight", "RectLight", "SphereLight")
+        ]
+        for lpath in lights_to_remove:
+            stage.RemovePrim(lpath)
+
         for prim in stage.Traverse():
             if not prim.IsA(UsdShade.Shader):
                 continue
@@ -149,6 +159,15 @@ def patch_usdz_transparency(usdz_path: str) -> dict[str, float]:
             patched[p_str] = opacity
 
         stage.GetRootLayer().Save()
+
+        # Remove any extracted .exr files (unsupported by Apple iOS AR Quick Look)
+        for root_walk, _, files in os.walk(tmp_dir):
+            for fname in files:
+                if fname.lower().endswith(".exr"):
+                    try:
+                        os.remove(os.path.join(root_walk, fname))
+                    except OSError:
+                        pass
 
         repacked = os.path.join(tmp_dir, "repacked.usdz")
         ok = UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(root_layer_path), repacked)

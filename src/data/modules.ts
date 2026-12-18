@@ -423,8 +423,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
     durationSeconds: 42,
     glbPath: "/models/ar4_titration_btb.glb",
     usdzPath: "/models/ar4_titration_btb.usdz",
-    cameraOrbit: "18deg 75deg 0.96m",
-    cameraTarget: "0m 0.18m 0m",
+    cameraOrbit: "16deg 76deg 1.18m",
+    cameraTarget: "0m 0.22m 0m",
     macro: {
       id: "Penambahan NaOH dari buret ke labu Erlenmeyer berisi HNO₃ + Bromtimol biru (BTB) mengikuti kurva titrasi sigmoidal: larutan tetap KUNING murni selama tetes 1–4 (pH masih ~1–2), lalu berubah tajam menjadi HIJAU tepat di titik ekuivalen (tetes ke-5, pH ≈ 7), dan BIRU segera setelah kelebihan basa (tetes ke-6 & ke-7, pH > 7,6).",
       en: "Adding NaOH from the burette into the Erlenmeyer flask containing HNO₃ + Bromothymol Blue (BTB) follows a sigmoidal titration curve: the solution stays pure YELLOW across drops 1–4 (pH ~1–2), shifts sharply to GREEN right at the equivalence point (drop 5, pH ≈ 7), and turns BLUE upon excess base (drops 6–7, pH > 7.6).",

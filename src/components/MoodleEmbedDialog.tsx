@@ -20,7 +20,7 @@ export function MoodleEmbedDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [origin, setOrigin] = useState(
-    process.env.NEXT_PUBLIC_APP_URL || "https://arkakevi.vrealityid.com"
+    process.env.NEXT_PUBLIC_APP_URL || "https://arkakevi2.vrealityid.com"
   );
 
   useEffect(() => {

@@ -57,12 +57,15 @@ model-viewer:not(:defined) {
 
 model-viewer {
   display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   height: 100%;
   background-color: transparent;
   --poster-color: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* High-contrast accessible focus ring */
