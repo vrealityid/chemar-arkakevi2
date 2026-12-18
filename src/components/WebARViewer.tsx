@@ -935,6 +935,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             reveal="auto"
             environment-image="neutral"
             camera-controls
+            interaction-prompt="none"
             autoplay
             shadow-intensity="1"
             exposure="1.05"
