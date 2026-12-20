@@ -30,8 +30,8 @@ MOLYMOD = {
     "H_plus": (0.95, 0.96, 0.98, 1.0),
     "S": (0.95, 0.82, 0.12, 1.0),
     "Br": (0.65, 0.16, 0.16, 1.0),
-    "Na_plus": (0.76, 0.78, 0.80, 1.0),
-    "Ca2_plus": (0.76, 0.78, 0.80, 1.0),
+    "Na_plus": (0.38, 0.41, 0.46, 1.0),
+    "Ca2_plus": (0.38, 0.41, 0.46, 1.0),
     "Bond": (0.84, 0.86, 0.89, 1.0),
     "Bond_Double": (0.68, 0.73, 0.79, 1.0),
     "Bracket": (0.14, 0.18, 0.24, 1.0),
@@ -705,3 +705,60 @@ def add_monoatomic_badge_3d(
     badge_r = max(sphere_r * 0.52, 0.0030) * badge_scale
     loc = (sphere_r * 0.92 + badge_r * 0.35, -sphere_r * 0.25, sphere_r * 0.82 + badge_r * 0.15)
     return add_charge_badge_3d(bpy_mod, prefix, loc, badge_r, charge_str, badge_bg_mat, badge_fg_mat, parent=parent)
+
+
+# ---------------------------------------------------------------------------
+# Continuous Animation Helpers (Zero Pop, Zero Blink, Dynamic Elastic Bonds)
+# ---------------------------------------------------------------------------
+def smoothstep(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def create_unit_bond(bpy_mod, name: str, radius: float, mat, parent=None):
+    """Create a depth=1.0 Z-aligned cylinder at origin so scaling Z by distance connects any two moving atoms."""
+    bpy = bpy_mod
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=radius, depth=1.0, location=(0.0, 0.0, 0.0))
+    obj = bpy.context.active_object
+    obj.name = name
+    _smooth(obj)
+    obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def key_dynamic_bond(
+    bond_obj,
+    frame: int,
+    p1,
+    p2,
+    thickness: float = 1.0,
+    prev_euler=None,
+):
+    """Keyframe a unit bond to span smoothly from p1 to p2 with radial thickness factor [0.001..1.0]."""
+    from mathutils import Vector
+
+    v1, v2 = Vector(p1), Vector(p2)
+    diff = v2 - v1
+    dist = diff.length
+    mid = (v1 + v2) * 0.5
+    if dist < 1e-6:
+        bond_obj.location = tuple(mid)
+        bond_obj.scale = (0.001, 0.001, 0.001)
+        bond_obj.keyframe_insert(data_path="location", frame=frame)
+        bond_obj.keyframe_insert(data_path="scale", frame=frame)
+        return prev_euler
+
+    quat = diff.to_track_quat("Z", "Y")
+    euler = quat.to_euler("XYZ", prev_euler) if prev_euler is not None else quat.to_euler("XYZ")
+    t_eff = max(0.001, float(thickness))
+    z_eff = max(0.001, float(dist)) if t_eff > 0.02 else 0.001
+
+    bond_obj.location = tuple(mid)
+    bond_obj.rotation_euler = tuple(euler)
+    bond_obj.scale = (t_eff, t_eff, z_eff)
+    bond_obj.keyframe_insert(data_path="location", frame=frame)
+    bond_obj.keyframe_insert(data_path="rotation_euler", frame=frame)
+    bond_obj.keyframe_insert(data_path="scale", frame=frame)
+    return euler

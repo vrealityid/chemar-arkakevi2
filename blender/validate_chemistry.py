@@ -88,7 +88,7 @@ def validate_radii_and_palette() -> None:
     # Verify Na+ and Ca2+ are neutral silver-grey doff (non-violet, non-orange)
     for key in ("Na_plus", "Ca2_plus"):
         r, g, b = MOLYMOD[key][:3]
-        if max(abs(r - g), abs(g - b), abs(r - b)) > 0.08 or r < 0.65:
+        if max(abs(r - g), abs(g - b), abs(r - b)) > 0.09 or not (0.30 <= r <= 0.78):
             raise AssertionError(f"[COLOR] {key} must be neutral silver-grey doff, got RGB={(r, g, b)}")
 
 

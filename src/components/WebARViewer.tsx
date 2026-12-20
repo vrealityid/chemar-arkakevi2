@@ -406,47 +406,30 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     }
   };
 
-  const activeGlbSrc = (() => {
+  // Cache-bust updated v2.2 continuous GLB/USDZ binaries cleanly for returning browsers
+  const resolveModelAsset = (ext: "glb" | "usdz") => {
+    let base: string;
     if (moduleData.id === "ar1") {
       const suf = ar1SwitchOn ? "" : "_off";
-      if (ar1AcidMode === "hno3") return `/models/ar1_hno3${suf}.glb`;
-      if (ar1AcidMode === "ch3cooh") return `/models/ar1_ch3cooh${suf}.glb`;
-      return `/models/ar1_acid_dissociation${suf}.glb`;
+      if (ar1AcidMode === "hno3") base = `/models/ar1_hno3${suf}.${ext}`;
+      else if (ar1AcidMode === "ch3cooh") base = `/models/ar1_ch3cooh${suf}.${ext}`;
+      else base = `/models/ar1_acid_dissociation${suf}.${ext}`;
+    } else if (moduleData.id === "ar2" && ar2AcidMode === "ch3cooh") {
+      base = `/models/ar2_ch3cooh.${ext}`;
+    } else if (moduleData.id === "ar3") {
+      if (ar3AcidMode === "hno3") base = `/models/ar3_hno3.${ext}`;
+      else if (ar3AcidMode === "ch3cooh") base = `/models/ar3_ch3cooh.${ext}`;
+      else base = ext === "glb" ? moduleData.glbPath : moduleData.usdzPath;
+    } else if (moduleData.id === "ar4" && ar4ViewMode === "single") {
+      base = `/models/ar4_single_mechanism.${ext}`;
+    } else {
+      base = ext === "glb" ? moduleData.glbPath : moduleData.usdzPath;
     }
-    if (moduleData.id === "ar2" && ar2AcidMode === "ch3cooh") {
-      return "/models/ar2_ch3cooh.glb";
-    }
-    if (moduleData.id === "ar3") {
-      if (ar3AcidMode === "hno3") return "/models/ar3_hno3.glb";
-      if (ar3AcidMode === "ch3cooh") return "/models/ar3_ch3cooh.glb";
-      return moduleData.glbPath;
-    }
-    if (moduleData.id === "ar4" && ar4ViewMode === "single") {
-      return "/models/ar4_single_mechanism.glb";
-    }
-    return moduleData.glbPath;
-  })();
+    return `${base}?v=22c`;
+  };
 
-  const activeUsdzSrc = (() => {
-    if (moduleData.id === "ar1") {
-      const suf = ar1SwitchOn ? "" : "_off";
-      if (ar1AcidMode === "hno3") return `/models/ar1_hno3${suf}.usdz`;
-      if (ar1AcidMode === "ch3cooh") return `/models/ar1_ch3cooh${suf}.usdz`;
-      return `/models/ar1_acid_dissociation${suf}.usdz`;
-    }
-    if (moduleData.id === "ar2" && ar2AcidMode === "ch3cooh") {
-      return "/models/ar2_ch3cooh.usdz";
-    }
-    if (moduleData.id === "ar3") {
-      if (ar3AcidMode === "hno3") return "/models/ar3_hno3.usdz";
-      if (ar3AcidMode === "ch3cooh") return "/models/ar3_ch3cooh.usdz";
-      return moduleData.usdzPath;
-    }
-    if (moduleData.id === "ar4" && ar4ViewMode === "single") {
-      return "/models/ar4_single_mechanism.usdz";
-    }
-    return moduleData.usdzPath;
-  })();
+  const activeGlbSrc = resolveModelAsset("glb");
+  const activeUsdzSrc = resolveModelAsset("usdz");
 
   // (Timestamps and numeric seconds removed per client revision)
 
@@ -673,19 +656,19 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         },
         {
           id: "ar4-single-s2",
-          timeSeconds: 7.5,
-          label: { id: "2. O pada [OH]⁻ Menempel H milik [H₃O]⁺", en: "2. [OH]⁻ Oxygen Contacts [H₃O]⁺ Hydrogen" },
+          timeSeconds: 5.5,
+          label: { id: "2. Kontak O–H & Transfer Proton Kontinu", en: "2. O–H Contact & Smooth Proton Transfer" },
           description: {
-            id: "Atom O dari [OH]⁻ menempel langsung pada H putih milik [H₃O]⁺ sebelum proton berpindah.",
-            en: "Oxygen of [OH]⁻ directly contacts a white H of [H₃O]⁺ before proton transfer completes.",
+            id: "Atom O dari [OH]⁻ membentuk jembatan ikatan dengan H putih [H₃O]⁺, lalu proton meluncur halus ke [OH]⁻ sambil melenturkan sudut ikatan.",
+            en: "Oxygen of [OH]⁻ forms a bridge with white H of [H₃O]⁺; the proton glides smoothly across as both geometries relax.",
           },
           cameraOrbit: "0deg 74deg 0.34m",
           cameraTarget: "0m 0.130m 0m",
-          cameraLabel: { id: "Zoom Kontak O–H", en: "Zoom O–H Contact" },
+          cameraLabel: { id: "Zoom Transfer Proton", en: "Zoom Proton Transfer" },
         },
         {
           id: "ar4-single-s3",
-          timeSeconds: 12.5,
+          timeSeconds: 11.5,
           label: { id: "3. 2 H₂O Netral & Ion Penonton Bebas", en: "3. 2 Neutral H₂O & Free Spectators" },
           description: {
             id: "Langsung terbentuk 2 molekul H₂O netral. Di bawah, [NO₃]⁻ & Na⁺ tetap bergerak bebas tanpa berikatan.",
@@ -777,8 +760,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
   const ar3Metrics = (() => {
     if (moduleData.id !== "ar3") return null;
     const t = currentTime;
-    const strongProtTimes = [160, 198, 244, 290].map((f) => f / SIM_FPS);
-    const strongCo2Times = [174, 214, 260, 306].map((f) => f / SIM_FPS);
+    const strongProtTimes = [164, 202, 248, 294].map((f) => f / SIM_FPS);
+    const strongCo2Times = [178, 216, 262, 308].map((f) => f / SIM_FPS);
     const weakProtTime = 248 / SIM_FPS;
     const weakCo2Time = 278 / SIM_FPS;
 
@@ -1163,10 +1146,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   className="pointer-events-none rounded-full border border-rose-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-rose-800 shadow-sm"
                 >
                   {ar2AcidMode === "ch3cooh"
-                    ? currentTime < 7.25 || currentTime >= 19.5
+                    ? currentTime < 7.8 || currentTime >= 16.6
                       ? "CH₃COOH"
                       : "[CH₃COO]⁻"
-                    : currentTime < 9.3
+                    : currentTime < 9.75
                       ? "HNO₃"
                       : "[NO₃]⁻"}
                 </div>
@@ -1178,10 +1161,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   className="pointer-events-none rounded-full border border-sky-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-sky-800 shadow-sm"
                 >
                   {ar2AcidMode === "ch3cooh"
-                    ? currentTime < 8.8 || currentTime >= 18.0
+                    ? currentTime < 8.0 || currentTime >= 16.4
                       ? "H₂O"
                       : "[H₃O]⁺"
-                    : currentTime < 11.2
+                    : currentTime < 9.75
                       ? "H₂O"
                       : "[H₃O]⁺"}
                 </div>
@@ -1225,10 +1208,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                     display:
                       ar3AcidMode !== "both" &&
                       ((ar3AcidMode === "hno3" &&
-                        ((currentTime >= 146 / SIM_FPS && currentTime < 174 / SIM_FPS) ||
-                          (currentTime >= 184 / SIM_FPS && currentTime < 214 / SIM_FPS) ||
-                          (currentTime >= 230 / SIM_FPS && currentTime < 260 / SIM_FPS) ||
-                          (currentTime >= 276 / SIM_FPS && currentTime < 306 / SIM_FPS))) ||
+                        ((currentTime >= 148 / SIM_FPS && currentTime < 178 / SIM_FPS) ||
+                          (currentTime >= 186 / SIM_FPS && currentTime < 216 / SIM_FPS) ||
+                          (currentTime >= 232 / SIM_FPS && currentTime < 262 / SIM_FPS) ||
+                          (currentTime >= 278 / SIM_FPS && currentTime < 308 / SIM_FPS))) ||
                         (ar3AcidMode === "ch3cooh" && currentTime >= 206 / SIM_FPS && currentTime < 278 / SIM_FPS))
                         ? "inline-block"
                         : "none",

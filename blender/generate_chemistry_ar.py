@@ -1,19 +1,16 @@
-"""ChemAR v2.1 — Client-Revised & Scientifically Audited Blender Generator for AR 1, AR 2, and AR 3.
+"""ChemAR v2.2 — Continuous-Rig Blender Generator for AR 1, AR 2, and AR 3.
 
-Key Revisions Implemented:
-- Unified diameter ratios (H_cov = 3.0 cm): H+ = 0.5, H = 3.0, O = 6.4, N = 6.9, C = 7.4, Ca2+ = 9.7, Na+ = 9.9.
-- ZERO orange H atoms anywhere: all H atoms are white; momentary H+ during transfer shrinks to 0.5 + '+' badge.
-- Matte silver-grey doff Ca2+ (with '2+' badge); 3D square brackets [ ... ] + single charge badge on all polyatomic ions
-  ([H3O]+, [NO3]-, [CH3COO]-, [CO3]2-, [HCO3]-). Neutral molecules have no brackets or badges.
-- AR 1: H+ never stands alone (always forms [H3O]+ via 4-step H2O approach -> contact -> release -> separate);
-  3D circuit switch with OFF (evenly dispersed, proton transfer occurs, bulb OFF) and ON (electrode migration + bulb ON).
-- AR 2A & 2B: Right-side H2O approaches acid (H stays covalently bonded until O of H2O touches H -> momentary 0.5 H+ ->
-  [H3O]+ + [NO3]- / [CH3COO]-). AR 2B animates the same contact-first mechanism in both directions (<=>).
-- AR 3A & 3B: [H3O]+ attacks [CO3]2- sequentially ([CO3]2- -> [HCO3]- -> H2CO3 -> CO2(g) + H2O);
-  Ca2+ is hydrated & carried away by H2O with red O atoms facing Ca2+; AR 3B displays 4 intact CH3COOH molecules.
-
-Run headlessly with Blender 5.2+:
-  blender -b --python blender/generate_chemistry_ar.py
+Eliminates all jarring 1-frame mesh swaps, 2-frame blinks, and rigid rail motion:
+- Every proton-transfer pair uses PERMANENT atom spheres + dynamic elastic unit bonds
+  (O_donor—H stretches & thins smoothly while H—O_acceptor forms & thickens).
+- Bonded water hydrogens (H1, H2) smoothly flex from H2O (104.5 deg) into [H3O]+ (113 deg)
+  on the exact same plane without disappearing or teleporting.
+- Acid oxygens smoothly relax from HNO3/CH3COOH into symmetric [NO3]- / [CH3COO]- while
+  3D square brackets & badges emerge smoothly (~0.6s ease) after bond cleavage.
+- Transferring H smoothly dips 3.0 -> 0.5 -> 3.0 at the bridge midpoint while staying white
+  (zero orange H anywhere), with a smooth '+' badge only during release midpoint.
+- AR 3 hydrating H2O molecules are already present in solution and swim inward around matte
+  silver-grey doff Ca2+ with red O facing Ca2+.
 """
 
 import json
@@ -37,7 +34,10 @@ from chem_palette import (
     add_open_beaker_shell,
     add_round_test_tube,
     atom_radius,
+    create_unit_bond,
+    key_dynamic_bond,
     patch_usdz_transparency,
+    smoothstep,
 )
 
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -48,10 +48,10 @@ FPS = SIM_FPS
 
 
 # ---------------------------------------------------------------------------
-# Exact Literature / RDKit MMFF94s Reference Geometries (in Angstroms)
+# Exact Reference Geometries (Angstroms) — Water & Hydronium Aligned!
 # ---------------------------------------------------------------------------
 def coords_h2o_ang():
-    """H2O: O-H = 0.958 A, H-O-H = 104.5 deg (bent, XZ plane facing +X)."""
+    """H2O: O-H = 0.958 A, H-O-H = 104.5 deg (O at origin, lone pairs toward -X, H1/H2 toward +X)."""
     d = 0.958
     half = math.radians(104.5 * 0.5)
     return {
@@ -62,7 +62,10 @@ def coords_h2o_ang():
 
 
 def coords_h3o_ang():
-    """H3O+: O-H = 0.976 A, H-O-H = 113.0 deg (trigonal pyramidal, C3v)."""
+    """H3O+: O-H = 0.976 A, H-O-H = 113.0 deg (C3v).
+    H1 & H2 match the +X/+Z and +X/-Z quadrants of H2O so H1/H2 flex smoothly 104.5 -> 113 deg!
+    H3 is the incoming proton arriving from -X (phi = 180 deg).
+    """
     d = 0.976
     cos_113 = math.cos(math.radians(113.0))
     cos_beta = math.sqrt((cos_113 + 0.5) / 1.5)
@@ -71,11 +74,10 @@ def coords_h3o_ang():
         Vector((d * sin_beta * math.cos(math.radians(phi)), d * cos_beta, d * sin_beta * math.sin(math.radians(phi))))
         for phi in (60.0, 300.0, 180.0)
     ]
-    return {"O": Vector((0.0, 0.0, 0.0)), "H": pts}
+    return {"O": Vector((0.0, 0.0, 0.0)), "H1": pts[0], "H2": pts[1], "H3": pts[2], "H": pts}
 
 
 def coords_hno3_ang():
-    """HNO3 gas-phase experimental diffraction geometry."""
     o_oh = Vector((1.406, 0.0, 0.0))
     a_t = math.radians(115.0)
     o_t1 = Vector((1.211 * math.cos(a_t), 0.0, 1.211 * math.sin(a_t)))
@@ -86,16 +88,17 @@ def coords_hno3_ang():
 
 
 def coords_no3_ang():
-    """NO3- symmetric D3h trigonal planar: N-O = 1.240 A, O-N-O = 120.0 deg."""
     d = 1.240
     return {
         "N": Vector((0.0, 0.0, 0.0)),
+        "O_oh": Vector((d, 0.0, 0.0)),
+        "O_t1": Vector((d * math.cos(math.radians(120.0)), 0.0, d * math.sin(math.radians(120.0)))),
+        "O_t2": Vector((d * math.cos(math.radians(-120.0)), 0.0, d * math.sin(math.radians(-120.0)))),
         "O": [Vector((d * math.cos(math.radians(a)), 0.0, d * math.sin(math.radians(a)))) for a in (0.0, 120.0, 240.0)],
     }
 
 
 def coords_ch3cooh_ang():
-    """CH3COOH exact RDKit MMFF94s geometry (PubChem CID 176)."""
     c_me = Vector((-1.493, 0.0, 0.0))
     c_cb = Vector((0.0, 0.0, 0.0))
     a_dbl = math.radians(180.0 - 126.56)
@@ -115,7 +118,6 @@ def coords_ch3cooh_ang():
 
 
 def coords_ch3coo_ang():
-    """CH3COO- symmetric C2v carboxylate resonance: C-O = 1.260 A, O-C-O = 124.0 deg."""
     c_me = Vector((-1.500, 0.0, 0.0))
     c_cb = Vector((0.0, 0.0, 0.0))
     half = math.radians(124.0 * 0.5)
@@ -132,7 +134,6 @@ def coords_ch3coo_ang():
 
 
 def coords_co3_ang():
-    """CO3^2- symmetric D3h trigonal planar (XZ plane upright for clear viewing): C-O = 1.284 A, 120 deg."""
     d = 1.284
     return {
         "C": Vector((0.0, 0.0, 0.0)),
@@ -141,7 +142,6 @@ def coords_co3_ang():
 
 
 def coords_co2_ang():
-    """CO2 linear 180 deg: C=O = 1.163 A."""
     return {"C": Vector((0.0, 0.0, 0.0)), "O1": Vector((-1.163, 0.0, 0.0)), "O2": Vector((1.163, 0.0, 0.0))}
 
 
@@ -231,7 +231,7 @@ def add_box(name: str, size_xyz, location, mat, parent=None):
     return obj
 
 
-def add_bond(name: str, p1, p2, radius: float, mat, parent):
+def add_bond(name, p1, p2, radius: float, mat, parent):
     v1, v2 = Vector(p1), Vector(p2)
     diff = v2 - v1
     dist = diff.length
@@ -242,7 +242,7 @@ def add_bond(name: str, p1, p2, radius: float, mat, parent):
     return add_cylinder(name, radius, dist, tuple(mid), mat, parent=parent, vertices=10, rotation=tuple(rot))
 
 
-def add_double_bond(name: str, p1, p2, radius: float, offset: float, mat, parent, normal_hint=None):
+def add_double_bond(name, p1, p2, radius: float, offset: float, mat, parent, normal_hint=None):
     v1, v2 = Vector(p1), Vector(p2)
     diff = v2 - v1
     if diff.length < 1e-6:
@@ -374,9 +374,8 @@ def build_common_mats():
         "switch_base": make_material("SwitchBase", (0.22, 0.26, 0.32, 1.0), roughness=0.45, metallic=0.20),
         "switch_on": make_material("SwitchOn", (0.12, 0.68, 0.46, 1.0), roughness=0.30, metallic=0.15),
         "switch_off": make_material("SwitchOff", (0.86, 0.26, 0.24, 1.0), roughness=0.30, metallic=0.15),
-        # Client-revised CPK palette (ZERO orange H; matte silver doff Ca2+)
         "H": make_material("Atom_H", MOLYMOD["H_cov"], roughness=0.25),
-        "H_plus": make_material("Ion_H_Plus", MOLYMOD["H_plus"], roughness=0.20, emission=(0.96, 0.98, 1.0), emission_strength=0.45),
+        "H_plus": make_material("Ion_H_Plus", MOLYMOD["H_plus"], roughness=0.20, emission=(0.96, 0.98, 1.0), emission_strength=0.35),
         "N": make_material("Atom_N", MOLYMOD["N"], roughness=0.24),
         "O": make_material("Atom_O", MOLYMOD["O"], roughness=0.24),
         "C": make_material("Atom_C", MOLYMOD["C"], roughness=0.30),
@@ -398,10 +397,9 @@ def build_common_mats():
 
 
 # ---------------------------------------------------------------------------
-# Reusable Molecular & Ion Builders (With 3D Brackets & Charge Badges!)
+# Static & Continuous Molecular Builders
 # ---------------------------------------------------------------------------
 def build_h2o_bent(prefix: str, loc, mats: dict, parent, ang_scale: float, solvent: bool = False):
-    """Neutral H2O (104.5 deg, O at origin, H1/H2 pointing toward +X). No brackets/badges."""
     g = add_empty(prefix, loc, parent=parent)
     pts = coords_h2o_ang()
     m_o = mats["solvent_o"] if solvent else mats["O"]
@@ -420,54 +418,7 @@ def build_h2o_bent(prefix: str, loc, mats: dict, parent, ang_scale: float, solve
     return g
 
 
-def build_h3o_ion(prefix: str, loc, mats: dict, parent, ang_scale: float, with_bracket: bool = True, badge_scale: float = 1.0):
-    """[H3O]+ ion: red O + 3 WHITE H (3.0 ratio) + 3D square brackets [ ] + '+' badge."""
-    g = add_empty(prefix, loc, parent=parent)
-    pts = coords_h3o_ang()
-    r_o = atom_radius("O", ang_scale)
-    r_h = atom_radius("H", ang_scale)
-    r_b = 0.11 * ang_scale
-    add_sphere(f"{prefix}_O", r_o, (0.0, 0.0, 0.0), mats["O"], parent=g, segments=12, rings=8)
-    for k, hp in enumerate(pts["H"]):
-        p = tuple(hp * ang_scale)
-        add_sphere(f"{prefix}_H{k+1}", r_h, p, mats["H"], parent=g, segments=10, rings=6)
-        add_bond(f"{prefix}_B{k+1}", (0.0, 0.0, 0.0), p, r_b, mats["bond"], parent=g)
-    if with_bracket:
-        add_ion_bracket_3d(
-            bpy,
-            f"{prefix}_Brk",
-            half_w=1.35 * ang_scale,
-            half_h=1.22 * ang_scale,
-            charge_str="+",
-            bracket_mat=mats["bracket_dark"],
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            badge_scale=badge_scale,
-        )
-    return g
-
-
-def build_momentary_h_plus(prefix: str, loc, mats: dict, parent, ang_scale: float, badge_scale: float = 1.0):
-    """Momentary H+ proton (0.5 white sphere + '+' badge) shown strictly at the release midpoint."""
-    g = add_empty(prefix, loc, parent=parent)
-    r_hp = atom_radius("H_plus", ang_scale)
-    add_sphere(f"{prefix}_Sphere", r_hp, (0.0, 0.0, 0.0), mats["H_plus"], parent=g, segments=10, rings=6)
-    add_monoatomic_badge_3d(
-        bpy,
-        f"{prefix}_Badge",
-        sphere_r=max(r_hp * 2.2, 0.25 * ang_scale),
-        charge_str="+",
-        badge_bg_mat=mats["badge_bg"],
-        badge_fg_mat=mats["badge_fg"],
-        parent=g,
-        badge_scale=badge_scale,
-    )
-    return g
-
-
 def build_co2_linear(prefix: str, loc, mats: dict, parent, ang_scale: float):
-    """Neutral CO2 linear 180 deg. No brackets/badges."""
     g = add_empty(prefix, loc, parent=parent)
     pts = coords_co2_ang()
     o1 = tuple(pts["O1"] * ang_scale)
@@ -481,7 +432,6 @@ def build_co2_linear(prefix: str, loc, mats: dict, parent, ang_scale: float):
 
 
 def build_no3_resonance(prefix: str, loc, mats: dict, parent, ang_scale: float, plane: str = "XZ", with_bracket: bool = True, badge_scale: float = 1.0):
-    """[NO3]- symmetric D3h trigonal planar + 3D square brackets [ ] + '-' badge."""
     g = add_empty(prefix, loc, parent=parent)
     pts = coords_no3_ang()
     add_sphere(f"{prefix}_N", atom_radius("N", ang_scale), (0.0, 0.0, 0.0), mats["N"], parent=g, segments=12, rings=8)
@@ -495,23 +445,14 @@ def build_no3_resonance(prefix: str, loc, mats: dict, parent, ang_scale: float, 
     add_resonance_ring(f"{prefix}_Res", 0.68 * ang_scale, 0.055 * ang_scale, mats["resonance"], g, rotation=rot_ring)
     if with_bracket:
         add_ion_bracket_3d(
-            bpy,
-            f"{prefix}_Brk",
-            half_w=1.80 * ang_scale,
-            half_h=1.65 * ang_scale,
-            charge_str="-",
-            bracket_mat=mats["bracket_dark"],
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            plane=plane,
-            badge_scale=badge_scale,
+            bpy, f"{prefix}_Brk", half_w=1.80 * ang_scale, half_h=1.65 * ang_scale,
+            charge_str="-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+            badge_fg_mat=mats["badge_fg"], parent=g, plane=plane, badge_scale=badge_scale,
         )
     return g
 
 
 def build_ch3coo_resonance(prefix: str, loc, mats: dict, parent, ang_scale: float, with_bracket: bool = True, badge_scale: float = 1.0):
-    """[CH3COO]- symmetric carboxylate resonance + 3D square brackets [ ] + '-' badge."""
     g = add_empty(prefix, loc, parent=parent)
     pts = coords_ch3coo_ang()
     c_me = tuple(pts["C_me"] * ang_scale)
@@ -535,58 +476,19 @@ def build_ch3coo_resonance(prefix: str, loc, mats: dict, parent, ang_scale: floa
     add_bond(f"{prefix}_CO1", c_cb, o1, r_b, mats["bond"], parent=g)
     add_bond(f"{prefix}_CO2", c_cb, o2, r_b, mats["bond"], parent=g)
     add_resonance_ring(
-        f"{prefix}_Res",
-        0.52 * ang_scale,
-        0.05 * ang_scale,
-        mats["resonance"],
-        g,
-        location=(0.45 * ang_scale, 0.0, 0.0),
-        rotation=(math.pi * 0.5, 0.0, 0.0),
+        f"{prefix}_Res", 0.52 * ang_scale, 0.05 * ang_scale, mats["resonance"], g,
+        location=(0.45 * ang_scale, 0.0, 0.0), rotation=(math.pi * 0.5, 0.0, 0.0),
     )
     if with_bracket:
         add_ion_bracket_3d(
-            bpy,
-            f"{prefix}_Brk",
-            half_w=2.15 * ang_scale,
-            half_h=1.62 * ang_scale,
-            charge_str="-",
-            bracket_mat=mats["bracket_dark"],
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            center=(-0.35 * ang_scale, 0.0, 0.0),
-            badge_scale=badge_scale,
+            bpy, f"{prefix}_Brk", half_w=2.15 * ang_scale, half_h=1.62 * ang_scale,
+            charge_str="-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+            badge_fg_mat=mats["badge_fg"], parent=g, center=(-0.35 * ang_scale, 0.0, 0.0), badge_scale=badge_scale,
         )
     return g
 
 
-def build_intact_hno3_static(prefix: str, loc, mats: dict, parent, ang_scale: float, include_h: bool = True):
-    """Neutral intact HNO3 molecule (no brackets, no charge badge)."""
-    g = add_empty(prefix, loc, parent=parent)
-    pts = coords_hno3_ang()
-    r_n = atom_radius("N", ang_scale)
-    r_o = atom_radius("O", ang_scale)
-    r_h = atom_radius("H", ang_scale)
-    r_b = 0.11 * ang_scale
-    o_oh = tuple(pts["O_oh"] * ang_scale)
-    o_t1 = tuple(pts["O_t1"] * ang_scale)
-    o_t2 = tuple(pts["O_t2"] * ang_scale)
-    h_pos = tuple(pts["H"] * ang_scale)
-    add_sphere(f"{prefix}_N", r_n, (0.0, 0.0, 0.0), mats["N"], parent=g, segments=12, rings=8)
-    add_sphere(f"{prefix}_Ooh", r_o, o_oh, mats["O"], parent=g, segments=12, rings=8)
-    add_sphere(f"{prefix}_Ot1", r_o, o_t1, mats["O"], parent=g, segments=12, rings=8)
-    add_sphere(f"{prefix}_Ot2", r_o, o_t2, mats["O"], parent=g, segments=12, rings=8)
-    add_bond(f"{prefix}_NOoh", (0.0, 0.0, 0.0), o_oh, r_b, mats["bond"], parent=g)
-    add_double_bond(f"{prefix}_NOt1", (0.0, 0.0, 0.0), o_t1, 0.072 * ang_scale, 0.09 * ang_scale, mats["bond_double"], g, normal_hint=(0, 1, 0))
-    add_bond(f"{prefix}_NOt2", (0.0, 0.0, 0.0), o_t2, r_b, mats["bond"], parent=g)
-    oh_bond = add_bond(f"{prefix}_OH", o_oh, h_pos, r_b * 0.9, mats["bond"], parent=g)
-    if include_h:
-        add_sphere(f"{prefix}_H", r_h, h_pos, mats["H"], parent=g, segments=10, rings=6)
-    return g, oh_bond
-
-
-def build_intact_ch3cooh_static(prefix: str, loc, mats: dict, parent, ang_scale: float, include_h: bool = True):
-    """Neutral intact CH3COOH molecule (no brackets, no charge badge)."""
+def build_intact_ch3cooh_static(prefix: str, loc, mats: dict, parent, ang_scale: float):
     g = add_empty(prefix, loc, parent=parent)
     pts = coords_ch3cooh_ang()
     c_me = tuple(pts["C_me"] * ang_scale)
@@ -610,56 +512,248 @@ def build_intact_ch3cooh_static(prefix: str, loc, mats: dict, parent, ang_scale:
     add_sphere(f"{prefix}_Ohyd", r_o, o_hyd, mats["O"], parent=g, segments=10, rings=6)
     add_double_bond(f"{prefix}_C_Odbl", c_cb, o_dbl, 0.075 * ang_scale, 0.095 * ang_scale, mats["bond_double"], g, normal_hint=(0, 1, 0))
     add_bond(f"{prefix}_C_Ohyd", c_cb, o_hyd, r_b, mats["bond"], parent=g)
-    oh_bond = add_bond(f"{prefix}_OH", o_hyd, h_ac, r_b * 0.9, mats["bond"], parent=g)
-    if include_h:
-        add_sphere(f"{prefix}_Hacid", r_h, h_ac, mats["H"], parent=g, segments=8, rings=6)
-    return g, oh_bond
-
-
-def create_ar1_acid_water_pair(idx: int, prefix: str, is_strong: bool, loc, mats: dict, parent, ang_scale: float):
-    """Build an acid + partner H2O pair for AR 1 supporting 4-step contact-first transfer into [H3O]+ + anion."""
-    root = add_empty(f"{prefix}_Pair_{idx}", loc, parent=parent)
-    if is_strong:
-        pts = coords_hno3_ang()
-        h_local = pts["H"] * ang_scale
-        intact, _ = build_intact_hno3_static(f"{prefix}_Intact_{idx}", (0.0, 0.0, 0.0), mats, root, ang_scale, include_h=True)
-        anion = build_no3_resonance(f"{prefix}_NO3_{idx}", (0.0, 0.0, 0.0), mats, root, ang_scale, plane="XZ", with_bracket=True, badge_scale=0.85)
-    else:
-        pts = coords_ch3cooh_ang()
-        h_local = pts["H_acid"] * ang_scale
-        intact, _ = build_intact_ch3cooh_static(f"{prefix}_Intact_{idx}", (0.0, 0.0, 0.0), mats, root, ang_scale, include_h=True)
-        anion = build_ch3coo_resonance(f"{prefix}_Acetate_{idx}", (0.0, 0.0, 0.0), mats, root, ang_scale, with_bracket=True, badge_scale=0.85)
-
-    # Partner H2O positioned to the right (+X) with red O facing left toward acidic H
-    wat_rest = h_local + Vector((2.65 * ang_scale, 0.0, 0.0))
-    wat_contact = h_local + Vector((1.05 * ang_scale, 0.0, 0.0))
-    partner_h2o = build_h2o_bent(f"{prefix}_PartnerH2O_{idx}", tuple(wat_rest), mats, root, ang_scale, solvent=False)
-
-    # Forming bridge bond between H and H2O oxygen during contact ("menempel dulu")
-    forming_bond = add_bond(
-        f"{prefix}_FormBond_{idx}",
-        tuple(h_local),
-        tuple(wat_contact),
-        0.095 * ang_scale,
-        mats["bond"],
-        parent=root,
-    )
-    forming_bond.scale = (0.001, 0.001, 0.001)
-
-    # Momentary H+ (0.5 white + '+') shown briefly at the release midpoint
-    h_mid = (h_local + wat_contact) * 0.5
-    h_plus = build_momentary_h_plus(f"{prefix}_HPlus_{idx}", tuple(h_mid), mats, root, ang_scale, badge_scale=0.75)
-    h_plus.scale = (0.001, 0.001, 0.001)
-
-    # Hydronium ion [H3O]+ (3 white H + 3D bracket + '+') — NEVER bare H+!
-    h3o_ion = build_h3o_ion(f"{prefix}_H3O_{idx}", tuple(wat_contact), mats, root, ang_scale, with_bracket=True, badge_scale=0.85)
-    h3o_ion.scale = (0.001, 0.001, 0.001)
-
-    return root, intact, partner_h2o, forming_bond, h_plus, anion, h3o_ion, tuple(wat_rest), tuple(wat_contact)
+    add_sphere(f"{prefix}_Hacid", r_h, h_ac, mats["H"], parent=g, segments=8, rings=6)
+    add_bond(f"{prefix}_OH", o_hyd, h_ac, r_b * 0.9, mats["bond"], parent=g)
+    return g
 
 
 # ---------------------------------------------------------------------------
-# SCENE 1: AR1 Strong & Weak Acid Ionization + Electrolyte Switch (OFF / ON)
+# Continuous Acid + Water Rig (ZERO Mesh Swaps, Smooth VSEPR Morph + Elastic Bonds!)
+# ---------------------------------------------------------------------------
+class ContinuousAcidWaterRig:
+    """Permanent atom rig for Acid + H2O <-> [ConjBase]- + [H3O]+ with continuous bond/angle/size morphing."""
+
+    def __init__(self, prefix: str, is_strong: bool, mats: dict, parent, ang_scale: float, badge_scale: float = 0.92, high_detail: bool = True):
+        self.prefix = prefix
+        self.is_strong = is_strong
+        self.ang_scale = ang_scale
+        self.root = add_empty(f"{prefix}_Rig", (0.0, 0.0, 0.0), parent=parent)
+
+        seg_lg, rng_lg = (14, 10) if high_detail else (10, 6)
+        seg_sm, rng_sm = (12, 8) if high_detail else (8, 6)
+        r_o = atom_radius("O", ang_scale)
+        r_h = atom_radius("H", ang_scale)
+        r_b = 0.11 * ang_scale
+
+        # 1) Permanent Acid / Conjugate Base group (morphs smoothly in place!)
+        self.acid_grp = add_empty(f"{prefix}_Acid", (0.0, 0.0, 0.0), parent=self.root)
+        if is_strong:
+            pts_i = coords_hno3_ang()
+            pts_c = coords_no3_ang()
+            self.o_donor_i = pts_i["O_oh"] * ang_scale
+            self.o_donor_c = pts_c["O_oh"] * ang_scale
+            self.o_t1_i = pts_i["O_t1"] * ang_scale
+            self.o_t1_c = pts_c["O_t1"] * ang_scale
+            self.o_t2_i = pts_i["O_t2"] * ang_scale
+            self.o_t2_c = pts_c["O_t2"] * ang_scale
+            self.h_local_i = pts_i["H"] * ang_scale
+
+            add_sphere(f"{prefix}_N", atom_radius("N", ang_scale), (0.0, 0.0, 0.0), mats["N"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.o_donor = add_sphere(f"{prefix}_Odon", r_o, tuple(self.o_donor_i), mats["O"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.o_t1 = add_sphere(f"{prefix}_Ot1", r_o, tuple(self.o_t1_i), mats["O"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.o_t2 = add_sphere(f"{prefix}_Ot2", r_o, tuple(self.o_t2_i), mats["O"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.b_don = create_unit_bond(bpy, f"{prefix}_Bdon", r_b, mats["bond"], parent=self.acid_grp)
+            self.b_t1 = create_unit_bond(bpy, f"{prefix}_Bt1", r_b * 1.12, mats["bond_double"], parent=self.acid_grp)
+            self.b_t2 = create_unit_bond(bpy, f"{prefix}_Bt2", r_b, mats["bond"], parent=self.acid_grp)
+            self.res_ring = add_resonance_ring(f"{prefix}_Res", 0.68 * ang_scale, 0.055 * ang_scale, mats["resonance"], self.acid_grp, rotation=(math.pi * 0.5, 0.0, 0.0))
+            self.acid_brk = add_ion_bracket_3d(
+                bpy, f"{prefix}_AcidBrk", half_w=1.80 * ang_scale, half_h=1.65 * ang_scale,
+                charge_str="-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+                badge_fg_mat=mats["badge_fg"], parent=self.acid_grp, badge_scale=badge_scale,
+            )
+        else:
+            pts_i = coords_ch3cooh_ang()
+            pts_c = coords_ch3coo_ang()
+            self.c_cb_pos = pts_i["C_cb"] * ang_scale
+            self.o_dbl_i = pts_i["O_dbl"] * ang_scale
+            self.o_dbl_c = pts_c["O1"] * ang_scale
+            self.o_donor_i = pts_i["O_hyd"] * ang_scale
+            self.o_donor_c = pts_c["O2"] * ang_scale
+            self.h_local_i = pts_i["H_acid"] * ang_scale
+
+            c_me = tuple(pts_i["C_me"] * ang_scale)
+            c_cb = tuple(self.c_cb_pos)
+            r_c = atom_radius("C", ang_scale)
+            add_sphere(f"{prefix}_Cme", r_c, c_me, mats["C"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            add_sphere(f"{prefix}_Ccb", r_c, c_cb, mats["C"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            add_bond(f"{prefix}_CC", c_me, c_cb, r_b, mats["bond"], parent=self.acid_grp)
+            for j, hp in enumerate(pts_i["H_me"]):
+                h_xyz = tuple(hp * ang_scale)
+                add_sphere(f"{prefix}_Hm_{j}", r_h, h_xyz, mats["H"], parent=self.acid_grp, segments=seg_sm, rings=rng_sm)
+                add_bond(f"{prefix}_CH_{j}", c_me, h_xyz, r_b * 0.85, mats["bond"], parent=self.acid_grp)
+
+            self.o_dbl = add_sphere(f"{prefix}_Odbl", r_o, tuple(self.o_dbl_i), mats["O"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.o_donor = add_sphere(f"{prefix}_Odon", r_o, tuple(self.o_donor_i), mats["O"], parent=self.acid_grp, segments=seg_lg, rings=rng_lg)
+            self.b_dbl = create_unit_bond(bpy, f"{prefix}_Bdbl", r_b * 1.12, mats["bond_double"], parent=self.acid_grp)
+            self.b_don = create_unit_bond(bpy, f"{prefix}_Bdon", r_b, mats["bond"], parent=self.acid_grp)
+            self.res_ring = add_resonance_ring(
+                f"{prefix}_Res", 0.52 * ang_scale, 0.05 * ang_scale, mats["resonance"], self.acid_grp,
+                location=(0.45 * ang_scale, 0.0, 0.0), rotation=(math.pi * 0.5, 0.0, 0.0),
+            )
+            self.acid_brk = add_ion_bracket_3d(
+                bpy, f"{prefix}_AcidBrk", half_w=2.15 * ang_scale, half_h=1.62 * ang_scale,
+                charge_str="-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+                badge_fg_mat=mats["badge_fg"], parent=self.acid_grp, center=(-0.35 * ang_scale, 0.0, 0.0), badge_scale=badge_scale,
+            )
+
+        self.res_ring.scale = (0.001, 0.001, 0.001)
+        self.acid_brk.scale = (0.001, 0.001, 0.001)
+
+        # 2) Permanent Water / Hydronium group (H1, H2 flex smoothly 104.5 -> 113 deg!)
+        self.wat_grp = add_empty(f"{prefix}_Water", (0.0, 0.0, 0.0), parent=self.root)
+        w_pts = coords_h2o_ang()
+        h3o_pts = coords_h3o_ang()
+        self.w_h1_i = w_pts["H1"] * ang_scale
+        self.w_h2_i = w_pts["H2"] * ang_scale
+        self.w_h1_c = h3o_pts["H1"] * ang_scale
+        self.w_h2_c = h3o_pts["H2"] * ang_scale
+        self.w_h3_c = h3o_pts["H3"] * ang_scale
+
+        add_sphere(f"{prefix}_WatO", r_o, (0.0, 0.0, 0.0), mats["O"], parent=self.wat_grp, segments=seg_lg, rings=rng_lg)
+        self.w_h1 = add_sphere(f"{prefix}_WatH1", r_h, tuple(self.w_h1_i), mats["H"], parent=self.wat_grp, segments=seg_sm, rings=rng_sm)
+        self.w_h2 = add_sphere(f"{prefix}_WatH2", r_h, tuple(self.w_h2_i), mats["H"], parent=self.wat_grp, segments=seg_sm, rings=rng_sm)
+        self.w_b1 = create_unit_bond(bpy, f"{prefix}_WatB1", r_b, mats["bond"], parent=self.wat_grp)
+        self.w_b2 = create_unit_bond(bpy, f"{prefix}_WatB2", r_b, mats["bond"], parent=self.wat_grp)
+        self.wat_brk = add_ion_bracket_3d(
+            bpy, f"{prefix}_WatBrk", half_w=1.35 * ang_scale, half_h=1.22 * ang_scale,
+            charge_str="+", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+            badge_fg_mat=mats["badge_fg"], parent=self.wat_grp, badge_scale=badge_scale,
+        )
+        self.wat_brk.scale = (0.001, 0.001, 0.001)
+
+        # 3) Single permanent transferring proton + sibling '+' badge + two dynamic bridge bonds in root space!
+        self.h_root = add_empty(f"{prefix}_ProtonGrp", (0.0, 0.0, 0.0), parent=self.root)
+        self.h_sphere = add_sphere(f"{prefix}_TransferH", r_h, (0.0, 0.0, 0.0), mats["H_plus"], parent=self.h_root, segments=seg_sm, rings=rng_sm)
+        self.h_badge = add_monoatomic_badge_3d(
+            bpy, f"{prefix}_ProtonBadge", sphere_r=0.25 * ang_scale, charge_str="+",
+            badge_bg_mat=mats["badge_bg"], badge_fg_mat=mats["badge_fg"], parent=self.h_root, badge_scale=badge_scale * 0.85,
+        )
+        self.h_badge.scale = (0.001, 0.001, 0.001)
+        self.bond_old = create_unit_bond(bpy, f"{prefix}_BondOld", r_b * 0.92, mats["bond"], parent=self.root)
+        self.bond_new = create_unit_bond(bpy, f"{prefix}_BondNew", r_b * 0.92, mats["bond"], parent=self.root)
+
+        self._prev_eulers = {}
+
+    def key_state(
+        self,
+        frame: int,
+        acid_loc: Vector,
+        acid_rot: tuple[float, float, float],
+        wat_loc: Vector,
+        wat_rot: tuple[float, float, float],
+        ion_frac: float,
+        h_frac: float,
+        old_bond_th: float,
+        new_bond_th: float,
+        h_scale: float,
+        h_badge_sc: float,
+        brk_sc: float,
+    ):
+        """Keyframe the entire continuous state of the pair at `frame` with zero pops!"""
+        from mathutils import Euler
+
+        p = smoothstep(ion_frac)
+        key_loc(self.acid_grp, frame, tuple(acid_loc))
+        key_rot(self.acid_grp, frame, acid_rot)
+        key_loc(self.wat_grp, frame, tuple(wat_loc))
+        key_rot(self.wat_grp, frame, wat_rot)
+
+        # Acid internal relaxation + donor O world position
+        if self.is_strong:
+            od_l = self.o_donor_i.lerp(self.o_donor_c, p)
+            ot1_l = self.o_t1_i.lerp(self.o_t1_c, p)
+            ot2_l = self.o_t2_i.lerp(self.o_t2_c, p)
+            key_loc(self.o_donor, frame, tuple(od_l))
+            key_loc(self.o_t1, frame, tuple(ot1_l))
+            key_loc(self.o_t2, frame, tuple(ot2_l))
+            self._prev_eulers["bdon"] = key_dynamic_bond(self.b_don, frame, (0, 0, 0), od_l, 1.0, self._prev_eulers.get("bdon"))
+            self._prev_eulers["bt1"] = key_dynamic_bond(self.b_t1, frame, (0, 0, 0), ot1_l, 1.0, self._prev_eulers.get("bt1"))
+            self._prev_eulers["bt2"] = key_dynamic_bond(self.b_t2, frame, (0, 0, 0), ot2_l, 1.0, self._prev_eulers.get("bt2"))
+        else:
+            od_l = self.o_donor_i.lerp(self.o_donor_c, p)
+            odbl_l = self.o_dbl_i.lerp(self.o_dbl_c, p)
+            key_loc(self.o_donor, frame, tuple(od_l))
+            key_loc(self.o_dbl, frame, tuple(odbl_l))
+            self._prev_eulers["bdon"] = key_dynamic_bond(self.b_don, frame, self.c_cb_pos, od_l, 1.0, self._prev_eulers.get("bdon"))
+            self._prev_eulers["bdbl"] = key_dynamic_bond(self.b_dbl, frame, self.c_cb_pos, odbl_l, 1.0, self._prev_eulers.get("bdbl"))
+
+        # Water VSEPR relaxation (104.5 <-> 113 deg)
+        wh1_l = self.w_h1_i.lerp(self.w_h1_c, p)
+        wh2_l = self.w_h2_i.lerp(self.w_h2_c, p)
+        key_loc(self.w_h1, frame, tuple(wh1_l))
+        key_loc(self.w_h2, frame, tuple(wh2_l))
+        self._prev_eulers["wb1"] = key_dynamic_bond(self.w_b1, frame, (0, 0, 0), wh1_l, 1.0, self._prev_eulers.get("wb1"))
+        self._prev_eulers["wb2"] = key_dynamic_bond(self.w_b2, frame, (0, 0, 0), wh2_l, 1.0, self._prev_eulers.get("wb2"))
+
+        # Smooth resonance ring & 3D brackets
+        rs = max(0.001, p)
+        bs = max(0.001, float(brk_sc))
+        key_scale(self.res_ring, frame, (rs, rs, rs))
+        key_scale(self.acid_brk, frame, (bs, bs, bs))
+        key_scale(self.wat_brk, frame, (bs, bs, bs))
+
+        # World coordinates of O_donor, H_acid_site, and H3O_site inside self.root
+        m_acid = Euler(acid_rot, "XYZ").to_matrix()
+        m_wat = Euler(wat_rot, "XYZ").to_matrix()
+        o_don_world = acid_loc + m_acid @ od_l
+        h_start_world = acid_loc + m_acid @ self.h_local_i
+        h_end_world = wat_loc + m_wat @ self.w_h3_c
+        h_world = h_start_world.lerp(h_end_world, smoothstep(h_frac))
+
+        key_loc(self.h_root, frame, tuple(h_world))
+        hs = max(0.001, float(h_scale))
+        hbs = max(0.001, float(h_badge_sc))
+        key_scale(self.h_sphere, frame, (hs, hs, hs))
+        key_scale(self.h_badge, frame, (hbs, hbs, hbs))
+
+        self._prev_eulers["bold"] = key_dynamic_bond(self.bond_old, frame, o_don_world, h_world, old_bond_th, self._prev_eulers.get("bold"))
+        self._prev_eulers["bnew"] = key_dynamic_bond(self.bond_new, frame, h_world, wat_loc, new_bond_th, self._prev_eulers.get("bnew"))
+
+
+def _eval_transfer_profile(u: float):
+    """Given progress u in [0..1] for H2O contact -> H transfer -> release, return:
+    (h_frac, old_bond_th, new_bond_th, h_scale, h_badge_sc, ion_frac, brk_sc).
+    Smooth, zero-blink curve: H stays bonded until contact (u=0.25), bridge forms (0.10..0.45),
+    old bond thins (0.25..0.52), H dips smoothly 1.0->0.167->1.0 around u=0.52, brackets emerge smoothly (0.68..1.0).
+    """
+    u = max(0.0, min(1.0, u))
+    if u <= 0.25:
+        h_frac = 0.0
+    elif u >= 0.72:
+        h_frac = 1.0
+    else:
+        h_frac = (u - 0.25) / 0.47
+
+    if u <= 0.22:
+        old_th = 1.0
+    elif u >= 0.52:
+        old_th = 0.001
+    else:
+        old_th = 1.0 - smoothstep((u - 0.22) / 0.30) * 0.999
+
+    if u <= 0.12:
+        new_th = 0.001
+    elif u >= 0.62:
+        new_th = 1.0
+    else:
+        new_th = 0.001 + smoothstep((u - 0.12) / 0.50) * 0.999
+
+    # Smooth H size dip 3.0 -> 0.5 -> 3.0 across u = 0.34..0.72
+    if 0.34 < u < 0.72:
+        s_u = math.sin(math.pi * (u - 0.34) / 0.38)
+        h_scale = 1.0 - 0.833 * (s_u ** 1.4)
+        h_badge_sc = s_u ** 0.85
+    else:
+        h_scale = 1.0
+        h_badge_sc = 0.001
+
+    ion_frac = 0.0 if u < 0.36 else (1.0 if u > 0.76 else (u - 0.36) / 0.40)
+    brk_sc = 0.001 if u < 0.66 else (1.0 if u > 0.95 else smoothstep((u - 0.66) / 0.29))
+    return h_frac, old_th, new_th, h_scale, h_badge_sc, ion_frac, brk_sc
+
+
+# ---------------------------------------------------------------------------
+# SCENE 1: AR1 Strong & Weak Acid Ionization + Switch (OFF / ON)
 # ---------------------------------------------------------------------------
 def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
     is_both = mode == "both"
@@ -674,7 +768,7 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
     base_z = 0.012
     beaker_r = 0.104
     beaker_h = 0.180
-    A_SCALE_AR1 = 0.0086
+    A_SCALE_AR1 = 0.0080
 
     cap_pos_mat = make_material("ElectrodePosCap", (0.90, 0.22, 0.22, 1.0), roughness=0.3)
     cap_neg_mat = make_material("ElectrodeNegCap", (0.16, 0.45, 0.92, 1.0), roughness=0.3)
@@ -689,12 +783,10 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
             add_cylinder(f"{prefix}_ElectrodeCap_{side}", 0.0060, 0.012, (cx + dx, 0.0, base_z + 0.184), cap_mat, parent=root)
             add_cylinder(f"{prefix}_WireV_{side}", 0.002, 0.056, (cx + dx, 0.0, base_z + 0.215), mats["wire"], parent=root)
 
-        # Left wire + battery -> bulb socket -> right wire with physical 3D switch!
         add_cylinder(f"{prefix}_WireTopL", 0.002, elec_dx + 0.004, (cx - elec_dx * 0.5, 0.0, base_z + 0.243), mats["wire"], parent=root, rotation=(0.0, math.pi * 0.5, 0.0))
         add_cylinder(f"{prefix}_WireTopR1", 0.002, 0.028, (cx + 0.014, 0.0, base_z + 0.243), mats["wire"], parent=root, rotation=(0.0, math.pi * 0.5, 0.0))
         add_cylinder(f"{prefix}_WireTopR2", 0.002, 0.022, (cx + 0.065, 0.0, base_z + 0.243), mats["wire"], parent=root, rotation=(0.0, math.pi * 0.5, 0.0))
 
-        # Physical 3D Knife Switch on top-right circuit wire (x = cx + 0.041)
         sw_x = cx + 0.041
         sw_z = base_z + 0.243
         add_box(f"{prefix}_SwitchBase", (0.032, 0.012, 0.006), (sw_x, 0.0, sw_z - 0.003), mats["switch_base"], parent=root)
@@ -704,7 +796,6 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
         lever_mat = mats["switch_on"] if switch_on else mats["switch_off"]
         add_box(f"{prefix}_SwitchLever", (0.026, 0.004, 0.004), (0.013, 0.0, 0.0), lever_mat, parent=sw_pivot)
         add_sphere(f"{prefix}_SwitchKnob", 0.0045, (0.026, 0.0, 0.003), lever_mat, parent=sw_pivot, segments=10, rings=6)
-        # Closed (0 deg) when ON, Open (+42 deg around Y) when OFF
         sw_pivot.rotation_euler = (0.0, 0.0 if switch_on else -math.radians(44.0), 0.0)
 
         add_cylinder(f"{prefix}_BatteryBody", 0.009, 0.028, (cx - 0.043, 0.0, base_z + 0.243), mats["battery_body"], parent=root, rotation=(0.0, math.pi * 0.5, 0.0))
@@ -743,10 +834,10 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
         for f_ev, new_pairs in schedule_events:
             prev_s = bulb_scale_for(prev_pairs)
             curr_s = bulb_scale_for(new_pairs)
-            key_scale(glow, f_ev - 1, (prev_s, prev_s, prev_s))
-            key_scale(halo, f_ev - 1, (prev_s, prev_s, prev_s))
-            key_scale(glow, f_ev, (curr_s, curr_s, curr_s))
-            key_scale(halo, f_ev, (curr_s, curr_s, curr_s))
+            key_scale(glow, f_ev - 4, (prev_s, prev_s, prev_s))
+            key_scale(halo, f_ev - 4, (prev_s, prev_s, prev_s))
+            key_scale(glow, f_ev + 4, (curr_s, curr_s, curr_s))
+            key_scale(halo, f_ev + 4, (curr_s, curr_s, curr_s))
             prev_pairs = new_pairs
         final_s = bulb_scale_for(prev_pairs)
         key_scale(glow, FRAME_END_AR1, (final_s, final_s, final_s))
@@ -758,74 +849,85 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
         for w, (wx0, wy0, wz0) in enumerate(water_spots):
             wx, wy, wz = cx + wx0, wy0, base_z + wz0
             w_root = build_h2o_bent(f"{prefix}_SolventH2O_{w}", (wx, wy, wz), mats, root, A_SCALE_AR1, solvent=True)
-            for f in range(0, FRAME_END_AR1 + 1, 48):
-                dx = rng.uniform(-0.005, 0.005)
-                dy = rng.uniform(-0.005, 0.005)
-                dz = rng.uniform(-0.004, 0.004)
-                key_loc(w_root, f, (wx + dx, wy + dy, max(base_z + 0.022, min(base_z + 0.130, wz + dz))))
-                key_rot(w_root, f, (rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35)))
+            for f in range(0, FRAME_END_AR1 + 1, 32):
+                ang = f * 0.04 + w * 1.7
+                key_loc(w_root, f, (wx + 0.006 * math.cos(ang), wy + 0.006 * math.sin(ang * 1.1), max(base_z + 0.022, min(base_z + 0.130, wz + 0.005 * math.sin(ang)))))
+                key_rot(w_root, f, (0.25 * math.sin(ang), 0.30 * math.cos(ang), 0.35 * math.sin(ang * 0.8)))
 
-    def key_contact_transfer(intact, partner_h2o, forming_bond, h_plus, anion, h3o_ion, wat_rest, wat_contact, f_ion: int, forward: bool = True):
-        """4-step contact-first proton transfer: H2O approaches -> touches H -> momentary 0.5 H+ -> [H3O]+ + anion."""
-        if forward:
-            f_app = max(2, f_ion - 14)
-            f_touch = max(4, f_ion - 5)
-            f_rel = f_ion - 2
-            # Before approach: intact + partner_h2o at rest
-            key_loc(partner_h2o, f_app, wat_rest)
-            key_loc(partner_h2o, f_touch, wat_contact)
-            key_loc(partner_h2o, f_rel, wat_contact)
+    def animate_ar1_continuous_pair(rig: ContinuousAcidWaterRig, rest_xyz, idx: int, f_start_tr: int, f_end_tr: int, f_rev_start=None, f_rev_end=None):
+        """Animate smooth continuous floating + smooth contact-first proton transfer + smooth migration (or dispersal when OFF)."""
+        rx, ry, rz = rest_xyz
+        wat_rest_off = rig.h_local_i + Vector((2.65 * A_SCALE_AR1, 0.0, 0.0))
+        wat_contact_off = rig.h_local_i - rig.w_h3_c + Vector((0.40 * A_SCALE_AR1, 0.0, 0.0))
+        dx_local = rx - (rig.root.parent.location[0] if False else 0.0)
+        # Beaker center x stored via offset from beaker center
+        cx_beaker = rig._beaker_cx
+        dx_rel = rx - cx_beaker
 
-            key_scale(forming_bond, f_touch - 1, (0.001, 0.001, 0.001))
-            key_scale(forming_bond, f_touch + 1, (1.0, 1.0, 1.0))
-            key_scale(forming_bond, f_rel, (0.001, 0.001, 0.001))
+        step = 4
+        for f in range(0, FRAME_END_AR1 + 1, step):
+            # Organic continuous thermal drift around rest position
+            drift = Vector((
+                0.004 * math.sin(f * 0.045 + idx * 1.3),
+                0.005 * math.cos(f * 0.040 + idx * 0.9),
+                0.004 * math.sin(f * 0.036 + idx * 1.7),
+            ))
+            base_pos = Vector(rest_xyz) + drift
 
-            key_scale(intact, f_rel - 1, (1.0, 1.0, 1.0))
-            key_scale(intact, f_rel, (0.001, 0.001, 0.001))
-            key_scale(partner_h2o, f_rel - 1, (1.0, 1.0, 1.0))
-            key_scale(partner_h2o, f_rel, (0.001, 0.001, 0.001))
+            if f < f_start_tr:
+                # Before transfer: water drifts gently near acid, slowly approaching toward contact
+                u_app = smoothstep((f - max(0, f_start_tr - 24)) / 24.0) if f >= f_start_tr - 24 else 0.0
+                w_off = wat_rest_off.lerp(wat_contact_off, u_app) + Vector((0.002 * math.cos(f * 0.06 + idx), 0.003 * math.sin(f * 0.05 + idx), 0.0))
+                a_rot = (0.08 * math.sin(f * 0.04 + idx), 0.08 * math.cos(f * 0.035 + idx), 0.06 * math.sin(f * 0.03 + idx))
+                w_rot = (0.10 * math.cos(f * 0.045 + idx) * (1.0 - u_app), 0.08 * math.sin(f * 0.04 + idx) * (1.0 - u_app), 0.0)
+                rig.key_state(f, base_pos, a_rot, base_pos + w_off, w_rot, 0.0, 0.0, 1.0, 0.001, 1.0, 0.001, 0.001)
+            elif f <= f_end_tr:
+                u = (f - f_start_tr) / max(1, f_end_tr - f_start_tr)
+                h_frac, old_th, new_th, h_sc, hb_sc, ion_f, brk_sc = _eval_transfer_profile(u)
+                sep_u = smoothstep(max(0.0, (u - 0.72) / 0.28))
+                a_pos = base_pos + Vector((-0.010 * sep_u, 0.0, 0.0))
+                w_pos = base_pos + wat_contact_off + Vector((0.010 * sep_u, 0.0, 0.0))
+                tilt = 0.06 * math.sin(f * 0.04 + idx)
+                rig.key_state(f, a_pos, (tilt, 0.0, 0.0), w_pos, (-tilt, 0.0, 0.0), ion_f, h_frac, old_th, new_th, h_sc, hb_sc, brk_sc)
+            elif f_rev_start is not None and f >= f_rev_start and f_rev_end is not None and f <= f_rev_end:
+                # Reverse transfer (CH3COO- + [H3O]+ -> CH3COOH + H2O)
+                u_rev = 1.0 - (f - f_rev_start) / max(1, f_rev_end - f_rev_start)
+                h_frac, old_th, new_th, h_sc, hb_sc, ion_f, brk_sc = _eval_transfer_profile(u_rev)
+                sep_u = smoothstep(max(0.0, (u_rev - 0.72) / 0.28))
+                a_pos = base_pos + Vector((-0.010 * sep_u, 0.0, 0.0))
+                w_pos = base_pos + wat_contact_off + Vector((0.010 * sep_u, 0.0, 0.0))
+                rig.key_state(f, a_pos, (0.0, 0.0, 0.0), w_pos, (0.0, 0.0, 0.0), ion_f, h_frac, old_th, new_th, h_sc, hb_sc, brk_sc)
+            elif f_rev_end is not None and f > f_rev_end:
+                # Re-formed neutral CH3COOH + H2O drifting gently apart
+                u_sep = smoothstep(min(1.0, (f - f_rev_end) / 24.0))
+                w_off = wat_contact_off.lerp(wat_rest_off, u_sep) + Vector((0.003 * math.cos(f * 0.05 + idx), 0.003 * math.sin(f * 0.04 + idx), 0.0))
+                a_rot = (0.08 * math.sin(f * 0.04 + idx), 0.08 * math.cos(f * 0.035 + idx), 0.06 * math.sin(f * 0.03 + idx))
+                rig.key_state(f, base_pos, a_rot, base_pos + w_off, (-a_rot[0], -a_rot[1], 0.0), 0.0, 0.0, 1.0, 0.001, 1.0, 0.001, 0.001)
+            else:
+                # Post-ionization: migrate toward electrodes if switch_on, else evenly dispersed Brownian motion!
+                u_post = smoothstep(min(1.0, (f - f_end_tr) / 140.0))
+                if switch_on and (f_rev_start is None):
+                    target_an_x = cx_beaker - 0.052 + (idx % 3) * 0.006
+                    target_cat_x = cx_beaker + 0.052 - (idx % 3) * 0.006
+                    a_x = (rx - 0.010) + (target_an_x - (rx - 0.010)) * u_post + 0.004 * math.sin(f * 0.05 + idx)
+                    w_x = (rx + wat_contact_off.x + 0.010) + (target_cat_x - (rx + wat_contact_off.x + 0.010)) * u_post + 0.004 * math.cos(f * 0.05 + idx)
+                    a_pos = Vector((a_x, ry + 0.008 * math.sin(f * 0.07 + idx), rz + 0.006 * math.cos(f * 0.06 + idx)))
+                    w_pos = Vector((w_x, ry - 0.008 * math.sin(f * 0.07 + idx), rz - 0.006 * math.cos(f * 0.06 + idx)))
+                else:
+                    ang = f * 0.05 + idx * 1.4
+                    a_pos = base_pos + Vector((-0.012 + 0.008 * math.cos(ang), 0.008 * math.sin(ang), 0.005 * math.sin(ang * 0.8)))
+                    w_pos = base_pos + wat_contact_off + Vector((0.012 + 0.008 * math.sin(ang), -0.008 * math.cos(ang), -0.005 * math.cos(ang * 0.8)))
+                a_rot = (0.12 * math.sin(f * 0.04 + idx), 0.14 * math.cos(f * 0.035 + idx), 0.10 * math.sin(f * 0.03 + idx))
+                w_rot = (-0.12 * math.sin(f * 0.04 + idx), -0.14 * math.cos(f * 0.035 + idx), 0.10 * math.cos(f * 0.03 + idx))
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 1.0, 1.0, 0.001, 1.0, 1.0, 0.001, 1.0)
 
-            # Momentary H+ (0.5 white + '+') for 2 frames before [H3O]+ locks in
-            key_scale(h_plus, f_rel - 1, (0.001, 0.001, 0.001))
-            key_scale(h_plus, f_rel, (1.0, 1.0, 1.0))
-            key_scale(h_plus, f_ion, (1.0, 1.0, 1.0))
-            key_scale(h_plus, f_ion + 1, (0.001, 0.001, 0.001))
-
-            key_scale(anion, f_rel - 1, (0.001, 0.001, 0.001))
-            key_scale(anion, f_rel, (1.0, 1.0, 1.0))
-            key_scale(h3o_ion, f_ion, (0.001, 0.001, 0.001))
-            key_scale(h3o_ion, f_ion + 1, (1.0, 1.0, 1.0))
-        else:
-            # Reverse recombination (CH3COO- + H3O+ -> CH3COOH + H2O)
-            f_touch = f_ion - 4
-            key_scale(h3o_ion, f_touch, (1.0, 1.0, 1.0))
-            key_scale(h3o_ion, f_touch + 1, (0.001, 0.001, 0.001))
-            key_scale(h_plus, f_touch, (0.001, 0.001, 0.001))
-            key_scale(h_plus, f_touch + 1, (1.0, 1.0, 1.0))
-            key_scale(h_plus, f_ion - 1, (1.0, 1.0, 1.0))
-            key_scale(h_plus, f_ion, (0.001, 0.001, 0.001))
-            key_scale(anion, f_ion - 1, (1.0, 1.0, 1.0))
-            key_scale(anion, f_ion, (0.001, 0.001, 0.001))
-            key_scale(intact, f_ion - 1, (0.001, 0.001, 0.001))
-            key_scale(intact, f_ion, (1.0, 1.0, 1.0))
-            key_scale(partner_h2o, f_ion - 1, (0.001, 0.001, 0.001))
-            key_scale(partner_h2o, f_ion, (1.0, 1.0, 1.0))
-            key_loc(partner_h2o, f_ion, wat_contact)
-            key_loc(partner_h2o, min(FRAME_END_AR1, f_ion + 12), wat_rest)
-
-    # 8 well-spaced molecules per beaker (cleanly readable with 3D brackets & [H3O]+)
     spaced_offsets = [
-        (-0.036, -0.038, 0.034), ( 0.022, -0.042, 0.048),
-        (-0.040,  0.032, 0.060), ( 0.034,  0.030, 0.066),
-        (-0.026, -0.008, 0.092), ( 0.028, -0.016, 0.098),
-        (-0.016,  0.036, 0.114), ( 0.018,  0.014, 0.122),
-    ]
-    elec_spread_yz = [
-        (-0.036, -0.006), (-0.016, 0.008), (0.024, -0.006), (0.038, 0.005),
-        (-0.026, 0.010), (0.012, -0.010), (-0.012, -0.004), (0.022, 0.006),
+        (-0.034, -0.036, 0.034), ( 0.020, -0.040, 0.048),
+        (-0.038,  0.030, 0.060), ( 0.030,  0.028, 0.066),
+        (-0.024, -0.008, 0.092), ( 0.026, -0.016, 0.098),
+        (-0.016,  0.034, 0.114), ( 0.018,  0.014, 0.122),
     ]
     ION_GAP = 12
-    SEP_FRAMES = 20
 
     if mode in ("hno3", "both"):
         cx_h = -0.155 if is_both else 0.0
@@ -835,309 +937,158 @@ def _build_ar1_scene(mode: str, base_name: str, switch_on: bool = True) -> None:
         add_background_waters("Strong", cx_h, seed_base=401)
 
         for i, (dx, dy, dz) in enumerate(spaced_offsets):
-            rng = random.Random(100 + i)
             rest_loc = (cx_h + dx, dy, base_z + dz)
-            mol_root, intact, p_h2o, f_bond, h_plus, no3_ion, h3o_ion, wat_rest, wat_contact = create_ar1_acid_water_pair(
-                i, "Strong", True, rest_loc, mats, root, A_SCALE_AR1
-            )
-            # Evenly dispersed gentle Brownian drift from start
-            key_loc(mol_root, 0, rest_loc)
-            for f in range(24, FRAME_END_AR1 + 1, 32):
-                key_loc(mol_root, f, (
-                    rest_loc[0] + math.sin(f * 0.045 + i) * 0.005,
-                    rest_loc[1] + math.cos(f * 0.040 + i) * 0.005,
-                    rest_loc[2] + math.sin(f * 0.035 + i * 1.2) * 0.003,
-                ))
-
-            # Initial neutral state at frame 0
-            key_scale(intact, 0, (1.0, 1.0, 1.0))
-            key_scale(p_h2o, 0, (1.0, 1.0, 1.0))
-            key_loc(p_h2o, 0, wat_rest)
-            key_scale(f_bond, 0, (0.001, 0.001, 0.001))
-            key_scale(h_plus, 0, (0.001, 0.001, 0.001))
-            key_scale(no3_ion, 0, (0.001, 0.001, 0.001))
-            key_scale(h3o_ion, 0, (0.001, 0.001, 0.001))
-
-            t_ion = f_ion_base + i * ION_GAP
-            key_contact_transfer(intact, p_h2o, f_bond, h_plus, no3_ion, h3o_ion, wat_rest, wat_contact, t_ion, forward=True)
-            key_loc(no3_ion, 0, (0.0, 0.0, 0.0))
-            key_loc(no3_ion, t_ion, (0.0, 0.0, 0.0))
-            key_loc(h3o_ion, 0, wat_contact)
-            key_loc(h3o_ion, t_ion + 1, wat_contact)
-
-            if switch_on:
-                # Switch ON: [NO3]- migrates toward left (+), [H3O]+ migrates toward right (-)
-                target_y, target_dz = elec_spread_yz[i]
-                no3_elec_x = -0.054 + (i % 3) * 0.006 - dx
-                h3o_elec_x = 0.052 - (i % 3) * 0.006 - dx
-                no3_local_y = target_y - dy
-                h3o_local_y = -target_y - dy
-                f_mig_start = t_ion + SEP_FRAMES
-                f_mig_span = (300 if is_both else 230)
-                for f in range(f_mig_start, FRAME_END_AR1 + 1, 24):
-                    u = min(1.0, max(0.0, (f - f_mig_start) / max(24, f_mig_span - f_mig_start)))
-                    wave_y = math.sin(f * 0.08 + i * 1.1) * 0.008
-                    wave_z = math.cos(f * 0.065 + i * 0.9) * 0.006
-                    key_loc(no3_ion, f, (no3_elec_x * u + math.sin(f * 0.05 + i) * 0.004, no3_local_y * u + wave_y, target_dz * u + wave_z))
-                    key_loc(h3o_ion, f, (wat_contact[0] + (h3o_elec_x - wat_contact[0]) * u + math.cos(f * 0.05 + i) * 0.004, h3o_local_y * u - wave_y, -target_dz * u - wave_z))
-            else:
-                # Switch OFF: ions stay evenly dispersed in solution with random Brownian motion (NO electrode pull!)
-                for f in range(t_ion + SEP_FRAMES, FRAME_END_AR1 + 1, 24):
-                    ang = f * 0.055 + i * 1.7
-                    key_loc(no3_ion, f, (-0.012 + 0.012 * math.cos(ang), 0.011 * math.sin(ang * 1.1), 0.008 * math.sin(ang * 0.8)))
-                    key_loc(h3o_ion, f, (wat_contact[0] + 0.012 + 0.012 * math.sin(ang), -0.011 * math.cos(ang * 0.9), -0.008 * math.cos(ang * 0.7)))
+            rig = ContinuousAcidWaterRig(f"Strong_{i}", True, mats, root, A_SCALE_AR1, badge_scale=0.82, high_detail=False)
+            rig._beaker_cx = cx_h
+            t_mid = f_ion_base + i * ION_GAP
+            animate_ar1_continuous_pair(rig, rest_loc, i, t_mid - 20, t_mid + 12)
 
     if mode in ("ch3cooh", "both"):
         cx_w = 0.155 if is_both else 0.0
         if is_both:
-            weak_events = [(392, 1), (392 + ION_GAP, 2), (496, 1), (540, 2), (596, 1), (632, 2)]
-            ev_map = {1: (392, 496, 632), 4: (392 + ION_GAP, 596, None), 6: (540, None, None)}
+            weak_events = [(392, 1), (404, 2), (496, 1), (540, 2), (596, 1), (632, 2)]
+            ev_map = {1: (392, 496), 4: (404, 596), 6: (540, None)}
         else:
-            weak_events = [(56, 1), (56 + ION_GAP, 2), (176, 1), (224, 2), (288, 1), (324, 2)]
-            ev_map = {1: (56, 176, 324), 4: (56 + ION_GAP, 288, None), 6: (224, None, None)}
+            weak_events = [(56, 1), (68, 2), (176, 1), (224, 2), (288, 1), (324, 2)]
+            ev_map = {1: (56, 176), 4: (68, 288), 6: (224, None)}
 
         build_electrolyte_rig("Weak", cx_w, False, weak_events[0][0], weak_events)
         add_background_waters("Weak", cx_w, seed_base=501)
 
         for i, (dx, dy, dz) in enumerate(spaced_offsets):
-            rng = random.Random(200 + i)
             rest_loc = (cx_w + dx, dy, base_z + dz)
-            mol_root, intact, p_h2o, f_bond, h_plus, acetate, h3o_ion, wat_rest, wat_contact = create_ar1_acid_water_pair(
-                i, "Weak", False, rest_loc, mats, root, A_SCALE_AR1
-            )
-            key_loc(mol_root, 0, rest_loc)
-            for f in range(24, FRAME_END_AR1 + 1, 28):
-                key_loc(mol_root, f, (
-                    rest_loc[0] + math.sin(f * 0.05 + i) * 0.006,
-                    rest_loc[1] + math.cos(f * 0.045 + i) * 0.006,
-                    rest_loc[2] + math.sin(f * 0.038 + i * 1.3) * 0.004,
-                ))
-
-            key_scale(intact, 0, (1.0, 1.0, 1.0))
-            key_scale(p_h2o, 0, (1.0, 1.0, 1.0))
-            key_loc(p_h2o, 0, wat_rest)
-            key_scale(f_bond, 0, (0.001, 0.001, 0.001))
-            key_scale(h_plus, 0, (0.001, 0.001, 0.001))
-            key_scale(acetate, 0, (0.001, 0.001, 0.001))
-            key_scale(h3o_ion, 0, (0.001, 0.001, 0.001))
-            key_loc(acetate, 0, (0.0, 0.0, 0.0))
-            key_loc(h3o_ion, 0, wat_contact)
-
-            # Intact non-ionizing molecules keep gentle Brownian motion of their nearby H2O
-            if i not in ev_map:
-                for f in range(32, FRAME_END_AR1 + 1, 40):
-                    key_loc(p_h2o, f, (wat_rest[0] + rng.uniform(-0.004, 0.004), wat_rest[1] + rng.uniform(-0.004, 0.004), wat_rest[2] + rng.uniform(-0.003, 0.003)))
-                continue
-
-            ac_elec_x = -0.052 - dx
-            h3o_elec_x = 0.050 - dx
-
-            def drift_pair(f_start, f_end, phase, will_recombine: bool):
-                span_frac = 0.30 if (will_recombine or not switch_on) else 0.95
-                for f in range(f_start, f_end + 1, 16):
-                    prog = (f - f_start) / max(1, f_end - f_start)
-                    wy = math.sin(f * 0.08 + phase) * 0.008
-                    wz = math.cos(f * 0.07 + phase) * 0.006
-                    if switch_on:
-                        key_loc(acetate, f, (ac_elec_x * span_frac * (0.55 + 0.45 * prog), wy, wz))
-                        key_loc(h3o_ion, f, (wat_contact[0] + (h3o_elec_x - wat_contact[0]) * span_frac * (0.55 + 0.45 * prog), -wy, -wz))
-                    else:
-                        key_loc(acetate, f, (-0.010 + math.cos(f * 0.06 + phase) * 0.009, wy, wz))
-                        key_loc(h3o_ion, f, (wat_contact[0] + 0.010 + math.sin(f * 0.06 + phase) * 0.009, -wy, -wz))
-
-            f_on1, f_off1, f_on2 = ev_map[i]
-            key_contact_transfer(intact, p_h2o, f_bond, h_plus, acetate, h3o_ion, wat_rest, wat_contact, f_on1, forward=True)
-            key_loc(acetate, f_on1, (0.0, 0.0, 0.0))
-            key_loc(h3o_ion, f_on1 + 1, wat_contact)
-            if f_off1 is not None:
-                drift_pair(f_on1 + SEP_FRAMES, f_off1 - 16, float(i), will_recombine=True)
-                key_loc(acetate, f_off1 - 5, (0.0, 0.0, 0.0))
-                key_loc(h3o_ion, f_off1 - 5, wat_contact)
-                key_contact_transfer(intact, p_h2o, f_bond, h_plus, acetate, h3o_ion, wat_rest, wat_contact, f_off1, forward=False)
-                if f_on2 is not None:
-                    key_contact_transfer(intact, p_h2o, f_bond, h_plus, acetate, h3o_ion, wat_rest, wat_contact, f_on2, forward=True)
-                    key_loc(acetate, f_on2, (0.0, 0.0, 0.0))
-                    key_loc(h3o_ion, f_on2 + 1, wat_contact)
-                    drift_pair(f_on2 + SEP_FRAMES, FRAME_END_AR1, float(i) + 0.5, will_recombine=False)
+            if i in ev_map:
+                f_on, f_off = ev_map[i]
+                rig = ContinuousAcidWaterRig(f"Weak_{i}", False, mats, root, A_SCALE_AR1, badge_scale=0.82, high_detail=False)
+                rig._beaker_cx = cx_w
+                animate_ar1_continuous_pair(
+                    rig, rest_loc, i, f_on - 20, f_on + 12,
+                    f_rev_start=(f_off - 16) if f_off else None,
+                    f_rev_end=(f_off + 12) if f_off else None,
+                )
             else:
-                drift_pair(f_on1 + SEP_FRAMES, FRAME_END_AR1, float(i), will_recombine=False)
+                # Intact un-ionized CH3COOH + floating H2O gently tumbling in solution
+                mol = build_intact_ch3cooh_static(f"Weak_Intact_{i}", rest_loc, mats, root, A_SCALE_AR1)
+                w_near = build_h2o_bent(f"Weak_NearH2O_{i}", (rest_loc[0] + 0.020, rest_loc[1], rest_loc[2]), mats, root, A_SCALE_AR1, solvent=False)
+                for f in range(0, FRAME_END_AR1 + 1, 24):
+                    ang = f * 0.045 + i * 1.3
+                    key_loc(mol, f, (rest_loc[0] + 0.006 * math.cos(ang), rest_loc[1] + 0.005 * math.sin(ang), rest_loc[2] + 0.004 * math.sin(ang * 0.8)))
+                    key_rot(mol, f, (0.14 * math.sin(ang), 0.16 * math.cos(ang), 0.12 * math.sin(ang * 0.7)))
+                    key_loc(w_near, f, (rest_loc[0] + 0.022 + 0.006 * math.sin(ang), rest_loc[1] - 0.005 * math.cos(ang), rest_loc[2] - 0.004 * math.cos(ang * 0.9)))
+                    key_rot(w_near, f, (-0.18 * math.sin(ang), 0.20 * math.cos(ang), 0.14 * math.sin(ang)))
 
     export_both(base_name)
 
 
 # ---------------------------------------------------------------------------
-# SCENE 2: AR2 Bronsted-Lowry Proton Transfer (Contact-First, White H, 3D Brackets)
+# SCENE 2: AR2 Bronsted-Lowry Proton Transfer (Silky Continuous Morph, ZERO Blink!)
 # ---------------------------------------------------------------------------
 def _build_bronsted_proton_transfer(mode: str, base_name: str) -> None:
-    """Right-side H2O moves toward acid; H stays in O-H bond until O of H2O touches H -> 0.5 H+ -> [H3O]+."""
     FRAME_END = 384  # 24.0s @ 16fps
     reset_scene(FRAME_END)
     mats = build_common_mats()
     root = add_empty("AR2_Root", (0.0, 0.0, 0.0))
 
     A_SCALE = 0.028
-    R_H = atom_radius("H", A_SCALE)
-    R_O = atom_radius("O", A_SCALE)
-    R_BOND = 0.11 * A_SCALE
-
     stage = make_material("StageDisc", (0.55, 0.80, 0.96, 0.16), roughness=0.2)
     add_cylinder("AqueousStage", 0.21, 0.006, (0.0, 0.0, 0.003), stage, parent=root, vertices=48)
 
-    # Acid stays on the left while RIGHT-SIDE H2O moves toward it!
+    rig = ContinuousAcidWaterRig("AR2", is_strong=(mode == "hno3"), mats=mats, parent=root, ang_scale=A_SCALE, badge_scale=0.92, high_detail=True)
+
     acid_x_base = -0.055 if mode == "hno3" else -0.045
-    acid_root = add_empty("HNO3_Group" if mode == "hno3" else "CH3COOH_Group", (acid_x_base, 0.0, 0.095), parent=root)
+    h_world_c = Vector((acid_x_base, 0.0, 0.095)) + rig.h_local_i
+    wat_contact_pos = h_world_c - rig.w_h3_c + Vector((0.64 * A_SCALE, 0.0, 0.0))
+    wat_start_pos = Vector((0.128, 0.014, 0.106))
 
+    step = 3  # Dense 3-frame sampling -> zero robotic linearity, 100% smooth curves!
     if mode == "hno3":
-        pts = coords_hno3_ang()
-        o_donor = pts["O_oh"] * A_SCALE
-        h_acid_local = pts["H"] * A_SCALE
-        intact_sub, oh_bond = build_intact_hno3_static("BL_Acid_Intact", (0.0, 0.0, 0.0), mats, acid_root, A_SCALE, include_h=False)
-        conj_sub = build_no3_resonance("BL_NO3_Res", (0.0, 0.0, 0.0), mats, acid_root, A_SCALE, plane="XZ", with_bracket=True)
+        # 0..108: Fluid organic approach (H2O swims in on gentle arc while HNO3 gently floats)
+        # 108..204: Continuous 4-step contact-first proton transfer (no freeze, gentle floating throughout!)
+        # 204..384: [NO3]- and [H3O]+ drift & rotate smoothly apart
+        for f in range(0, FRAME_END + 1, step):
+            # Subtle continuous ambient float so molecules NEVER freeze like statues
+            amb_a = Vector((0.0, 0.004 * math.sin(f * 0.045), 0.003 * math.cos(f * 0.038)))
+            amb_w = Vector((0.0, -0.004 * math.sin(f * 0.045), -0.003 * math.cos(f * 0.038)))
+
+            if f <= 108:
+                u = smoothstep(f / 108.0)
+                a_pos = Vector((-0.095, -0.006, 0.098)).lerp(Vector((acid_x_base, 0.0, 0.095)), u) + amb_a
+                arc_w = Vector((0.0, -0.012 * math.sin(u * math.pi), 0.010 * math.sin(u * math.pi)))
+                w_pos = wat_start_pos.lerp(wat_contact_pos, u) + arc_w + amb_w
+                a_rot = (0.14 * (1.0 - u), 0.10 * math.sin(f * 0.03) * (1.0 - u * 0.7), -0.10 * (1.0 - u))
+                w_rot = (-0.18 * (1.0 - u), -0.12 * (1.0 - u), 0.14 * (1.0 - u))
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 0.0, 0.0, 1.0, 0.001, 1.0, 0.001, 0.001)
+            elif f <= 204:
+                u = (f - 108) / 96.0
+                h_frac, old_th, new_th, h_sc, hb_sc, ion_f, brk_sc = _eval_transfer_profile(u)
+                sep_u = smoothstep(max(0.0, (u - 0.72) / 0.28))
+                a_pos = Vector((acid_x_base - 0.014 * sep_u, 0.0, 0.095)) + amb_a
+                w_pos = wat_contact_pos + Vector((0.014 * sep_u, 0.0, 0.0)) + amb_w
+                tilt = 0.04 * math.sin(f * 0.04)
+                rig.key_state(f, a_pos, (tilt, 0.0, 0.0), w_pos, (-tilt, 0.0, 0.0), ion_f, h_frac, old_th, new_th, h_sc, hb_sc, brk_sc)
+            else:
+                u = smoothstep((f - 204) / 140.0)
+                a_pos = Vector((acid_x_base - 0.014, 0.0, 0.095)).lerp(Vector((-0.112, 0.008, 0.092)), u) + amb_a
+                w_pos = (wat_contact_pos + Vector((0.014, 0.0, 0.0))).lerp(Vector((0.114, -0.008, 0.098)), u) + amb_w
+                a_rot = (0.12 * u + 0.05 * math.sin(f * 0.04), 0.16 * u, 0.22 * u)
+                w_rot = (-0.12 * u - 0.05 * math.sin(f * 0.04), -0.16 * u, -0.22 * u)
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 1.0, 1.0, 0.001, 1.0, 1.0, 0.001, 1.0)
     else:
-        pts = coords_ch3cooh_ang()
-        o_donor = pts["O_hyd"] * A_SCALE
-        h_acid_local = pts["H_acid"] * A_SCALE
-        intact_sub, oh_bond = build_intact_ch3cooh_static("BL_Acid_Intact", (0.0, 0.0, 0.0), mats, acid_root, A_SCALE, include_h=False)
-        conj_sub = build_ch3coo_resonance("BL_Acetate_Res", (0.0, 0.0, 0.0), mats, acid_root, A_SCALE, with_bracket=True)
+        # CH3COOH + H2O <=> [CH3COO]- + [H3O]+ (Forward + Reversible Backward Transfer, BOTH continuous!)
+        for f in range(0, FRAME_END + 1, step):
+            amb_a = Vector((0.0, 0.004 * math.sin(f * 0.045), 0.003 * math.cos(f * 0.038)))
+            amb_w = Vector((0.0, -0.004 * math.sin(f * 0.045), -0.003 * math.cos(f * 0.038)))
 
-    # Exact world positions so right-side H2O makes REAL physical contact with H before bond breaks!
-    h_world_contact = Vector((acid_x_base, 0.0, 0.095)) + h_acid_local
-    h3o_pts = [p * A_SCALE for p in coords_h3o_ang()["H"]]
-    # When H2O contacts H, H aligns with h3o_pts[2] (the -X proton site on H3O+)!
-    wat_contact_pos = h_world_contact - h3o_pts[2]
-    wat_start_pos = Vector((0.125, 0.0, 0.095))
-    wat_sep_pos = Vector((0.112, 0.0, 0.095))
-
-    wat_root = add_empty("H2O_Group", tuple(wat_start_pos), parent=root)
-    h2o_sub = build_h2o_bent("BL_H2O_Geom", (0.0, 0.0, 0.0), mats, wat_root, A_SCALE, solvent=False)
-    h3o_sub = build_h3o_ion("BL_H3O_Geom", (0.0, 0.0, 0.0), mats, wat_root, A_SCALE, with_bracket=True)
-
-    # Forming bridge bond between H and water O during contact ("menempel dulu")
-    forming_bond = add_bond("BL_Forming_OH", tuple(h_world_contact), tuple(wat_contact_pos), R_BOND * 0.9, mats["bond"], parent=root)
-
-    # Single proton entity: white 3.0 covalent H (stays bonded until contact!) -> white 0.5 H+ with '+' badge briefly!
-    proton = add_empty("Proton_Transfer", tuple(h_world_contact), parent=root)
-    p_cov = add_sphere("BL_Proton_Cov", R_H, (0.0, 0.0, 0.0), mats["H"], parent=proton, segments=12, rings=8)
-    p_ion = build_momentary_h_plus("BL_Proton_Ion", (0.0, 0.0, 0.0), mats, proton, A_SCALE, badge_scale=0.85)
-
-    if mode == "hno3":
-        # 0..108: Right H2O approaches HNO3 (H stays bonded on HNO3, neutral!)
-        # 108..148: Contact ("menempel dulu"): O of H2O touches H; old bond thins, new bond thickens
-        # 148..178: Release ("lepas"): old bond breaks, H shrinks to 0.5 white + '+' briefly, then locks into [H3O]+ (H back to 3.0!)
-        # 178..384: [NO3]- and [H3O]+ separate gently
-        key_loc(acid_root, 0, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, 180, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, 310, (-0.105, 0.0, 0.095))
-        key_loc(acid_root, FRAME_END, (-0.105, 0.0, 0.095))
-        key_rot(acid_root, 0, (0.0, 0.0, 0.0))
-        key_rot(acid_root, 185, (0.0, 0.0, 0.0))
-        key_rot(acid_root, FRAME_END, (0.14, 0.0, 0.38))
-
-        key_loc(wat_root, 0, tuple(wat_start_pos))
-        key_loc(wat_root, 108, tuple(wat_contact_pos))
-        key_loc(wat_root, 180, tuple(wat_contact_pos))
-        key_loc(wat_root, 310, tuple(wat_sep_pos))
-        key_loc(wat_root, FRAME_END, tuple(wat_sep_pos))
-        key_rot(wat_root, 0, (0.0, 0.0, 0.0))
-        key_rot(wat_root, 185, (0.0, 0.0, 0.0))
-        key_rot(wat_root, FRAME_END, (-0.14, 0.0, -0.38))
-
-        # Old O-H bond stays solid until f=116, thins across 116..148, vanishes at 149
-        key_scale(oh_bond, 0, (1.0, 1.0, 1.0))
-        key_scale(oh_bond, 116, (1.0, 1.0, 1.0))
-        key_scale(oh_bond, 148, (0.35, 0.35, 1.0))
-        key_scale(oh_bond, 149, (0.001, 0.001, 0.001))
-
-        # Forming H...O_water bond grows during contact (108..148)
-        key_scale(forming_bond, 0, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, 107, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, 120, (0.45, 0.45, 1.0))
-        key_scale(forming_bond, 148, (1.0, 1.0, 1.0))
-        key_scale(forming_bond, 178, (1.0, 1.0, 1.0))
-        key_scale(forming_bond, 179, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, FRAME_END, (0.001, 0.001, 0.001))
-
-        # Acid neutral intact -> [NO3]- strictly at f=149 (release)
-        key_scale(intact_sub, 0, (1.0, 1.0, 1.0)); key_scale(intact_sub, 148, (1.0, 1.0, 1.0)); key_scale(intact_sub, 149, (0.001, 0.001, 0.001)); key_scale(intact_sub, FRAME_END, (0.001, 0.001, 0.001))
-        key_scale(conj_sub, 0, (0.001, 0.001, 0.001)); key_scale(conj_sub, 148, (0.001, 0.001, 0.001)); key_scale(conj_sub, 149, (1.0, 1.0, 1.0)); key_scale(conj_sub, FRAME_END, (1.0, 1.0, 1.0))
-
-        # H2O -> [H3O]+ at f=179 (H returns to 3.0 white inside [H3O]+)
-        key_scale(h2o_sub, 0, (1.0, 1.0, 1.0)); key_scale(h2o_sub, 178, (1.0, 1.0, 1.0)); key_scale(h2o_sub, 179, (0.001, 0.001, 0.001)); key_scale(h2o_sub, FRAME_END, (0.001, 0.001, 0.001))
-        key_scale(h3o_sub, 0, (0.001, 0.001, 0.001)); key_scale(h3o_sub, 178, (0.001, 0.001, 0.001)); key_scale(h3o_sub, 179, (1.0, 1.0, 1.0)); key_scale(h3o_sub, FRAME_END, (1.0, 1.0, 1.0))
-
-        # Proton stays strictly at bond contact (no flying across empty space!): shrinks 3.0->0.5 at 149..178
-        key_loc(proton, 0, tuple(h_world_contact))
-        key_loc(proton, 148, tuple(h_world_contact))
-        key_loc(proton, 164, tuple(h_world_contact.lerp(wat_contact_pos + h3o_pts[2], 0.5)))
-        key_loc(proton, 179, tuple(wat_contact_pos + h3o_pts[2]))
-        key_loc(proton, FRAME_END, tuple(wat_contact_pos + h3o_pts[2]))
-
-        key_scale(p_cov, 0, (1.0, 1.0, 1.0)); key_scale(p_cov, 148, (1.0, 1.0, 1.0)); key_scale(p_cov, 149, (0.001, 0.001, 0.001)); key_scale(p_cov, FRAME_END, (0.001, 0.001, 0.001))
-        key_scale(p_ion, 0, (0.001, 0.001, 0.001)); key_scale(p_ion, 148, (0.001, 0.001, 0.001)); key_scale(p_ion, 149, (1.0, 1.0, 1.0))
-        key_scale(p_ion, 178, (1.0, 1.0, 1.0)); key_scale(p_ion, 179, (0.001, 0.001, 0.001)); key_scale(p_ion, FRAME_END, (0.001, 0.001, 0.001))
-    else:
-        # CH3COOH + H2O <=> [CH3COO]- + [H3O]+ (Contact-first in BOTH directions!)
-        # 0..84: Right H2O approaches CH3COOH
-        # 84..116: Forward contact -> 116..140: momentary 0.5 H+ -> 141..228: [CH3COO]- + [H3O]+ separate briefly
-        # 228..268: [H3O]+ returns to contact [CH3COO]- -> 268..312: reverse contact & 0.5 H+ -> 313..384: neutral CH3COOH + H2O separate
-        key_loc(acid_root, 0, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, 142, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, 196, (acid_x_base - 0.036, 0.0, 0.095))
-        key_loc(acid_root, 268, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, 320, (acid_x_base, 0.0, 0.095))
-        key_loc(acid_root, FRAME_END, (acid_x_base, 0.0, 0.095))
-
-        key_loc(wat_root, 0, tuple(wat_start_pos))
-        key_loc(wat_root, 84, tuple(wat_contact_pos))
-        key_loc(wat_root, 142, tuple(wat_contact_pos))
-        key_loc(wat_root, 196, (wat_contact_pos.x + 0.048, 0.0, 0.095))
-        key_loc(wat_root, 268, tuple(wat_contact_pos))
-        key_loc(wat_root, 318, tuple(wat_contact_pos))
-        key_loc(wat_root, FRAME_END, tuple(wat_start_pos))
-
-        # Intact CH3COOH (0..115, then reforms 313..384) vs [CH3COO]- (116..312)
-        key_scale(intact_sub, 0, (1.0, 1.0, 1.0)); key_scale(intact_sub, 115, (1.0, 1.0, 1.0)); key_scale(intact_sub, 116, (0.001, 0.001, 0.001))
-        key_scale(intact_sub, 312, (0.001, 0.001, 0.001)); key_scale(intact_sub, 313, (1.0, 1.0, 1.0)); key_scale(intact_sub, FRAME_END, (1.0, 1.0, 1.0))
-
-        key_scale(conj_sub, 0, (0.001, 0.001, 0.001)); key_scale(conj_sub, 115, (0.001, 0.001, 0.001)); key_scale(conj_sub, 116, (1.0, 1.0, 1.0))
-        key_scale(conj_sub, 312, (1.0, 1.0, 1.0)); key_scale(conj_sub, 313, (0.001, 0.001, 0.001)); key_scale(conj_sub, FRAME_END, (0.001, 0.001, 0.001))
-
-        # H2O (0..140, reforms 288..384) vs [H3O]+ (141..287)
-        key_scale(h2o_sub, 0, (1.0, 1.0, 1.0)); key_scale(h2o_sub, 140, (1.0, 1.0, 1.0)); key_scale(h2o_sub, 141, (0.001, 0.001, 0.001))
-        key_scale(h2o_sub, 287, (0.001, 0.001, 0.001)); key_scale(h2o_sub, 288, (1.0, 1.0, 1.0)); key_scale(h2o_sub, FRAME_END, (1.0, 1.0, 1.0))
-
-        key_scale(h3o_sub, 0, (0.001, 0.001, 0.001)); key_scale(h3o_sub, 140, (0.001, 0.001, 0.001)); key_scale(h3o_sub, 141, (1.0, 1.0, 1.0))
-        key_scale(h3o_sub, 287, (1.0, 1.0, 1.0)); key_scale(h3o_sub, 288, (0.001, 0.001, 0.001)); key_scale(h3o_sub, FRAME_END, (0.001, 0.001, 0.001))
-
-        # Forming bridge bond during both forward (84..140) & reverse (268..312) contacts
-        key_scale(forming_bond, 0, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, 83, (0.001, 0.001, 0.001)); key_scale(forming_bond, 96, (1.0, 1.0, 1.0))
-        key_scale(forming_bond, 140, (1.0, 1.0, 1.0)); key_scale(forming_bond, 141, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, 267, (0.001, 0.001, 0.001)); key_scale(forming_bond, 276, (1.0, 1.0, 1.0))
-        key_scale(forming_bond, 312, (1.0, 1.0, 1.0)); key_scale(forming_bond, 313, (0.001, 0.001, 0.001))
-        key_scale(forming_bond, FRAME_END, (0.001, 0.001, 0.001))
-
-        key_loc(proton, 0, tuple(h_world_contact))
-        key_loc(proton, FRAME_END, tuple(h_world_contact))
-
-        key_scale(p_cov, 0, (1.0, 1.0, 1.0)); key_scale(p_cov, 115, (1.0, 1.0, 1.0)); key_scale(p_cov, 116, (0.001, 0.001, 0.001))
-        key_scale(p_cov, 312, (0.001, 0.001, 0.001)); key_scale(p_cov, 313, (1.0, 1.0, 1.0)); key_scale(p_cov, FRAME_END, (1.0, 1.0, 1.0))
-
-        key_scale(p_ion, 0, (0.001, 0.001, 0.001)); key_scale(p_ion, 115, (0.001, 0.001, 0.001)); key_scale(p_ion, 116, (1.0, 1.0, 1.0))
-        key_scale(p_ion, 140, (1.0, 1.0, 1.0)); key_scale(p_ion, 141, (0.001, 0.001, 0.001))
-        key_scale(p_ion, 287, (0.001, 0.001, 0.001)); key_scale(p_ion, 288, (1.0, 1.0, 1.0))
-        key_scale(p_ion, 312, (1.0, 1.0, 1.0)); key_scale(p_ion, 313, (0.001, 0.001, 0.001)); key_scale(p_ion, FRAME_END, (0.001, 0.001, 0.001))
+            if f <= 84:
+                u = smoothstep(f / 84.0)
+                a_pos = Vector((-0.078, -0.006, 0.098)).lerp(Vector((acid_x_base, 0.0, 0.095)), u) + amb_a
+                w_pos = wat_start_pos.lerp(wat_contact_pos, u) + Vector((0.0, -0.010 * math.sin(u * math.pi), 0.008 * math.sin(u * math.pi))) + amb_w
+                a_rot = (0.12 * (1.0 - u), 0.08 * (1.0 - u), -0.08 * (1.0 - u))
+                w_rot = (-0.16 * (1.0 - u), -0.10 * (1.0 - u), 0.12 * (1.0 - u))
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 0.0, 0.0, 1.0, 0.001, 1.0, 0.001, 0.001)
+            elif f <= 168:
+                # Forward proton transfer (CH3COOH + H2O -> [CH3COO]- + [H3O]+)
+                u = (f - 84) / 84.0
+                h_frac, old_th, new_th, h_sc, hb_sc, ion_f, brk_sc = _eval_transfer_profile(u)
+                sep_u = smoothstep(max(0.0, (u - 0.72) / 0.28))
+                a_pos = Vector((acid_x_base - 0.012 * sep_u, 0.0, 0.095)) + amb_a
+                w_pos = wat_contact_pos + Vector((0.012 * sep_u, 0.0, 0.0)) + amb_w
+                rig.key_state(f, a_pos, (0.03 * math.sin(f * 0.04), 0.0, 0.0), w_pos, (-0.03 * math.sin(f * 0.04), 0.0, 0.0), ion_f, h_frac, old_th, new_th, h_sc, hb_sc, brk_sc)
+            elif f <= 216:
+                # Brief separation hold with smooth floating before reverse approach
+                u = math.sin(math.pi * (f - 168) / 48.0)
+                a_pos = Vector((acid_x_base - 0.012 - 0.026 * u, 0.0, 0.095)) + amb_a
+                w_pos = wat_contact_pos + Vector((0.012 + 0.032 * u, 0.0, 0.0)) + amb_w
+                a_rot = (0.08 * u, 0.08 * u, 0.10 * u)
+                w_rot = (-0.08 * u, -0.08 * u, -0.10 * u)
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 1.0, 1.0, 0.001, 1.0, 1.0, 0.001, 1.0)
+            elif f <= 312:
+                # Reverse proton transfer ([H3O]+ donates H+ back to [CH3COO]- -> CH3COOH + H2O!)
+                u_rev = 1.0 - (f - 216) / 96.0
+                h_frac, old_th, new_th, h_sc, hb_sc, ion_f, brk_sc = _eval_transfer_profile(u_rev)
+                sep_u = smoothstep(max(0.0, (u_rev - 0.72) / 0.28))
+                a_pos = Vector((acid_x_base - 0.012 * sep_u, 0.0, 0.095)) + amb_a
+                w_pos = wat_contact_pos + Vector((0.012 * sep_u, 0.0, 0.0)) + amb_w
+                rig.key_state(f, a_pos, (0.02 * math.sin(f * 0.04), 0.0, 0.0), w_pos, (-0.02 * math.sin(f * 0.04), 0.0, 0.0), ion_f, h_frac, old_th, new_th, h_sc, hb_sc, brk_sc)
+            else:
+                # Neutral CH3COOH + H2O gently drift back apart
+                u = smoothstep((f - 312) / 72.0)
+                a_pos = Vector((acid_x_base, 0.0, 0.095)).lerp(Vector((-0.078, -0.006, 0.098)), u) + amb_a
+                w_pos = wat_contact_pos.lerp(wat_start_pos, u) + amb_w
+                a_rot = (0.12 * u, 0.08 * u, -0.08 * u)
+                w_rot = (-0.16 * u, -0.10 * u, 0.12 * u)
+                rig.key_state(f, a_pos, a_rot, w_pos, w_rot, 0.0, 0.0, 1.0, 0.001, 1.0, 0.001, 0.001)
 
     export_both(base_name)
 
 
 # ---------------------------------------------------------------------------
-# SCENE 3: AR3 Acid + CaCO3 Reaction (HCO3- -> H2CO3 -> CO2 + H2O & H2O->Ca2+ Hydration)
+# SCENE 3: AR3 Acid + CaCO3 Reaction (Continuous Carbonate + Swimming H2O Hydration!)
 # ---------------------------------------------------------------------------
 def _build_ar3_scene(mode: str, base_name: str) -> None:
     is_both = mode == "both"
-    FRAME_END = 384  # 24.0s @ 16fps
-    F_TRANS = 128    # Macro -> Molecular transition
+    FRAME_END = 384
+    F_TRANS = 128
     reset_scene(FRAME_END)
     mats = build_common_mats()
     root = add_empty("AR3_Root", (0.0, 0.0, 0.0))
@@ -1205,7 +1156,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
     key_scale(macro_root, F_TRANS + 4, (0.001, 0.001, 0.001))
     key_scale(macro_root, FRAME_END, (0.001, 0.001, 0.001))
 
-    # --- Phase 2: Molecular Dissolution (2-step [CO3]2- -> [HCO3]- -> H2CO3 -> CO2 + H2O & H2O-hydrated Ca2+) ---
+    # --- Phase 2: Continuous Molecular Reaction & Swimming H2O Hydration ---
     mol_stage = add_empty("AR3_Molecular_Root", (0.0, 0.0, 0.0), parent=root)
     key_scale(mol_stage, 0, (0.001, 0.001, 0.001))
     key_scale(mol_stage, F_TRANS, (0.001, 0.001, 0.001))
@@ -1216,15 +1167,23 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
     add_box("MolBench", (bench_w, 0.18, 0.008), (0.0, 0.0, 0.004), mats["base"], parent=mol_stage)
     add_cylinder("MolWaterSurface", 0.23 if is_both else 0.13, 0.0025, (0.0, 0.0, 0.145), mats["water"], parent=mol_stage, vertices=28)
 
-    A_SCALE_AR3 = 0.0112
+    A_SCALE_AR3 = 0.0110
     R_CA = atom_radius("Ca", A_SCALE_AR3)
     R_C = atom_radius("C", A_SCALE_AR3)
     R_O = atom_radius("O", A_SCALE_AR3)
     R_H = atom_radius("H", A_SCALE_AR3)
     R_B = 0.11 * A_SCALE_AR3
 
-    def build_co3_ion(name_prefix: str, loc, parent):
-        """[CO3]2- upright planar ion + 3D square brackets [ ] + '2-' badge."""
+    def build_ca2_ion(name_prefix: str, loc, parent):
+        g = add_empty(name_prefix, loc, parent=parent)
+        add_sphere(f"{name_prefix}_Sphere", R_CA, (0.0, 0.0, 0.0), mats["Ca2_plus"], parent=g, segments=12, rings=8)
+        add_monoatomic_badge_3d(
+            bpy, f"{name_prefix}_Badge", sphere_r=R_CA, charge_str="2+",
+            badge_bg_mat=mats["badge_bg"], badge_fg_mat=mats["badge_fg"], parent=g, badge_scale=0.82,
+        )
+        return g
+
+    def build_static_co3_ion(name_prefix: str, loc, parent):
         g = add_empty(name_prefix, loc, parent=parent)
         pts = coords_co3_ang()
         add_sphere(f"{name_prefix}_C", R_C, (0.0, 0.0, 0.0), mats["C"], parent=g, segments=10, rings=6)
@@ -1234,94 +1193,11 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
             add_bond(f"{name_prefix}_CB_{k}", (0.0, 0.0, 0.0), pos, R_B, mats["bond"], parent=g)
         add_resonance_ring(f"{name_prefix}_Res", 0.70 * A_SCALE_AR3, 0.055 * A_SCALE_AR3, mats["resonance"], g, rotation=(math.pi * 0.5, 0.0, 0.0))
         add_ion_bracket_3d(
-            bpy,
-            f"{name_prefix}_Brk",
-            half_w=1.80 * A_SCALE_AR3,
-            half_h=1.70 * A_SCALE_AR3,
-            charge_str="2-",
-            bracket_mat=mats["bracket_dark"],
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            badge_scale=0.80,
+            bpy, f"{name_prefix}_Brk", half_w=1.80 * A_SCALE_AR3, half_h=1.70 * A_SCALE_AR3,
+            charge_str="2-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+            badge_fg_mat=mats["badge_fg"], parent=g, badge_scale=0.80,
         )
         return g
-
-    def build_hco3_ion(name_prefix: str, loc, parent):
-        """[HCO3]- intermediate ion (1 white H on O + brackets [ ] + '-' badge)."""
-        g = add_empty(name_prefix, loc, parent=parent)
-        pts = coords_co3_ang()
-        add_sphere(f"{name_prefix}_C", R_C, (0.0, 0.0, 0.0), mats["C"], parent=g, segments=10, rings=6)
-        o_list = [oc * A_SCALE_AR3 for oc in pts["O"]]
-        for k, ov in enumerate(o_list):
-            add_sphere(f"{name_prefix}_O_{k}", R_O, tuple(ov), mats["O"], parent=g, segments=10, rings=6)
-            if k == 0:
-                add_double_bond(f"{name_prefix}_CDB", (0.0, 0.0, 0.0), tuple(ov), 0.072 * A_SCALE_AR3, 0.085 * A_SCALE_AR3, mats["bond_double"], g, normal_hint=(0, 1, 0))
-            else:
-                add_bond(f"{name_prefix}_CB_{k}", (0.0, 0.0, 0.0), tuple(ov), R_B, mats["bond"], parent=g)
-        # First proton attached to O[1]
-        h1 = o_list[1] + Vector((-0.85 * A_SCALE_AR3, 0.0, -0.45 * A_SCALE_AR3))
-        add_sphere(f"{name_prefix}_H1", R_H, tuple(h1), mats["H"], parent=g, segments=8, rings=6)
-        add_bond(f"{name_prefix}_OH1", tuple(o_list[1]), tuple(h1), R_B * 0.9, mats["bond"], parent=g)
-        add_ion_bracket_3d(
-            bpy,
-            f"{name_prefix}_Brk",
-            half_w=2.15 * A_SCALE_AR3,
-            half_h=1.80 * A_SCALE_AR3,
-            charge_str="-",
-            bracket_mat=mats["bracket_dark"],
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            badge_scale=0.80,
-        )
-        return g
-
-    def build_h2co3_neutral(name_prefix: str, loc, parent):
-        """Neutral H2CO3 intermediate (CPK colors: black C, red O, 2 WHITE H — no brackets/badges!)."""
-        g = add_empty(name_prefix, loc, parent=parent)
-        pts = coords_co3_ang()
-        add_sphere(f"{name_prefix}_C", R_C, (0.0, 0.0, 0.0), mats["C"], parent=g, segments=10, rings=6)
-        o_list = [oc * A_SCALE_AR3 for oc in pts["O"]]
-        add_sphere(f"{name_prefix}_Odbl", R_O, tuple(o_list[0]), mats["O"], parent=g, segments=10, rings=6)
-        add_double_bond(f"{name_prefix}_C_Odbl", (0.0, 0.0, 0.0), tuple(o_list[0]), 0.072 * A_SCALE_AR3, 0.088 * A_SCALE_AR3, mats["bond_double"], g, normal_hint=(0, 1, 0))
-        h_offsets = [Vector((-0.85 * A_SCALE_AR3, 0.0, -0.45 * A_SCALE_AR3)), Vector((0.85 * A_SCALE_AR3, 0.0, -0.45 * A_SCALE_AR3))]
-        for k, (ov, hoff) in enumerate(zip(o_list[1:], h_offsets)):
-            hp = ov + hoff
-            add_sphere(f"{name_prefix}_Oh_{k}", R_O, tuple(ov), mats["O"], parent=g, segments=10, rings=6)
-            add_bond(f"{name_prefix}_COh_{k}", (0.0, 0.0, 0.0), tuple(ov), R_B, mats["bond"], parent=g)
-            add_sphere(f"{name_prefix}_H_{k}", R_H, tuple(hp), mats["H"], parent=g, segments=8, rings=6)
-            add_bond(f"{name_prefix}_OH_{k}", tuple(ov), tuple(hp), R_B * 0.9, mats["bond"], parent=g)
-        return g
-
-    def build_ca2_ion(name_prefix: str, loc, parent):
-        """Matte silver-grey doff Ca2+ sphere + '2+' badge (without brackets)."""
-        g = add_empty(name_prefix, loc, parent=parent)
-        add_sphere(f"{name_prefix}_Sphere", R_CA, (0.0, 0.0, 0.0), mats["Ca2_plus"], parent=g, segments=12, rings=8)
-        add_monoatomic_badge_3d(
-            bpy,
-            f"{name_prefix}_Badge",
-            sphere_r=R_CA,
-            charge_str="2+",
-            badge_bg_mat=mats["badge_bg"],
-            badge_fg_mat=mats["badge_fg"],
-            parent=g,
-            badge_scale=0.82,
-        )
-        return g
-
-    def build_hydration_shell_h2o(name_prefix: str, parent):
-        """3 H2O molecules arranged around origin with RED O facing INWARD toward Ca2+ and WHITE H pointing OUTWARD!"""
-        shell = add_empty(f"{name_prefix}_HydrShell", (0.0, 0.0, 0.0), parent=parent)
-        dist = R_CA + atom_radius("O", A_SCALE_AR3) * 1.45
-        # In build_h2o_bent, O is at (0,0,0) and H1/H2 point along +X.
-        # Placing H2O at radial direction (cos a, 0, sin a) and rotating around Y by (-a) points local +X outward -> O faces Ca2+!
-        for k, deg in enumerate((30.0, 155.0, 275.0)):
-            rad = math.radians(deg)
-            pos = (dist * math.cos(rad), 0.0, dist * math.sin(rad))
-            w = build_h2o_bent(f"{name_prefix}_HydrH2O_{k}", pos, mats, shell, A_SCALE_AR3 * 0.85, solvent=False)
-            w.rotation_euler = (0.0, -rad, 0.0)
-        return shell
 
     def build_molecular_reaction_lane(prefix: str, lane_x: float, is_strong: bool):
         lane = add_empty(f"MolLane_{prefix}", (lane_x, 0.0, 0.0), parent=mol_stage)
@@ -1342,112 +1218,274 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
             f_split: int,
             phase_seed: float,
         ):
-            # 1) Crystal [CO3]2- -> [HCO3]- (at f_hco3) -> H2CO3 (at f_h2co3) -> CO2 + H2O (at f_split)
-            surf_co3 = build_co3_ion(f"{prefix}_{w_tag}_CO3", co3_pos, lane)
-            key_scale(surf_co3, F_TRANS, (1.0, 1.0, 1.0))
-            key_scale(surf_co3, f_hco3 - 1, (1.0, 1.0, 1.0))
-            key_scale(surf_co3, f_hco3, (0.001, 0.001, 0.001))
-            key_scale(surf_co3, FRAME_END, (0.001, 0.001, 0.001))
+            # Permanent carbonate group that morphs [CO3]2- -> [HCO3]- -> H2CO3 -> splits to CO2 + H2O (ZERO pop!)
+            co3_v = Vector(co3_pos)
+            carb_grp = add_empty(f"{prefix}_{w_tag}_CarbGrp", co3_pos, parent=lane)
+            pts_c = coords_co3_ang()
+            o_locs = [oc * A_SCALE_AR3 for oc in pts_c["O"]]  # O[0] = top (+Z), O[1] = left-down, O[2] = right-down
+            add_sphere(f"{prefix}_{w_tag}_C", R_C, (0.0, 0.0, 0.0), mats["C"], parent=carb_grp, segments=10, rings=6)
+            o_objs = []
+            for k, ov in enumerate(o_locs):
+                o_objs.append(add_sphere(f"{prefix}_{w_tag}_O_{k}", R_O, tuple(ov), mats["O"], parent=carb_grp, segments=10, rings=6))
+            b_o0 = create_unit_bond(bpy, f"{prefix}_{w_tag}_B0", R_B * 1.1, mats["bond_double"], parent=carb_grp)
+            b_o1 = create_unit_bond(bpy, f"{prefix}_{w_tag}_B1", R_B, mats["bond"], parent=carb_grp)
+            b_o2 = create_unit_bond(bpy, f"{prefix}_{w_tag}_B2", R_B, mats["bond"], parent=carb_grp)
+            res_c = add_resonance_ring(f"{prefix}_{w_tag}_Res", 0.70 * A_SCALE_AR3, 0.055 * A_SCALE_AR3, mats["resonance"], carb_grp, rotation=(math.pi * 0.5, 0.0, 0.0))
+            brk_2m = add_ion_bracket_3d(
+                bpy, f"{prefix}_{w_tag}_Brk2M", half_w=1.80 * A_SCALE_AR3, half_h=1.70 * A_SCALE_AR3,
+                charge_str="2-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+                badge_fg_mat=mats["badge_fg"], parent=carb_grp, badge_scale=0.78,
+            )
+            brk_1m = add_ion_bracket_3d(
+                bpy, f"{prefix}_{w_tag}_Brk1M", half_w=2.12 * A_SCALE_AR3, half_h=1.80 * A_SCALE_AR3,
+                charge_str="-", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+                badge_fg_mat=mats["badge_fg"], parent=carb_grp, badge_scale=0.78,
+            )
+            brk_1m.scale = (0.001, 0.001, 0.001)
 
-            hco3 = build_hco3_ion(f"{prefix}_{w_tag}_HCO3", co3_pos, lane)
-            key_scale(hco3, F_TRANS, (0.001, 0.001, 0.001))
-            key_scale(hco3, f_hco3 - 1, (0.001, 0.001, 0.001))
-            key_scale(hco3, f_hco3, (1.0, 1.0, 1.0))
-            key_scale(hco3, f_h2co3 - 1, (1.0, 1.0, 1.0))
-            key_scale(hco3, f_h2co3, (0.001, 0.001, 0.001))
-            key_scale(hco3, FRAME_END, (0.001, 0.001, 0.001))
+            # Two permanent attacking [H3O]+ ions that relax smoothly into H2O while transferring white H!
+            # Attack #1 targets O[1] (left-down), Attack #2 targets O[2] (right-down)
+            atk_targets = [o_locs[1], o_locs[2]]
+            atk_frames = [(f_start, f_hco3), (f_hco3 - 6, f_h2co3)]
+            atk_rigs = []
+            for h_idx, ((sx, sy, sz), t_off, (fa, fh)) in enumerate(zip(h3o_starts, atk_targets, atk_frames)):
+                w_grp = add_empty(f"{prefix}_{w_tag}_Atk_{h_idx}", (sx, sy, sz), parent=lane)
+                h3o_p = coords_h3o_ang()
+                h2o_p = coords_h2o_ang()
+                add_sphere(f"{prefix}_{w_tag}_AtkO_{h_idx}", R_O, (0.0, 0.0, 0.0), mats["O"], parent=w_grp, segments=10, rings=6)
+                wh1 = add_sphere(f"{prefix}_{w_tag}_AtkH1_{h_idx}", R_H, tuple(h3o_p["H1"] * A_SCALE_AR3), mats["H"], parent=w_grp, segments=8, rings=6)
+                wh2 = add_sphere(f"{prefix}_{w_tag}_AtkH2_{h_idx}", R_H, tuple(h3o_p["H2"] * A_SCALE_AR3), mats["H"], parent=w_grp, segments=8, rings=6)
+                wb1 = create_unit_bond(bpy, f"{prefix}_{w_tag}_AtkB1_{h_idx}", R_B, mats["bond"], parent=w_grp)
+                wb2 = create_unit_bond(bpy, f"{prefix}_{w_tag}_AtkB2_{h_idx}", R_B, mats["bond"], parent=w_grp)
+                w_brk = add_ion_bracket_3d(
+                    bpy, f"{prefix}_{w_tag}_AtkBrk_{h_idx}", half_w=1.35 * A_SCALE_AR3, half_h=1.22 * A_SCALE_AR3,
+                    charge_str="+", bracket_mat=mats["bracket_dark"], badge_bg_mat=mats["badge_bg"],
+                    badge_fg_mat=mats["badge_fg"], parent=w_grp, badge_scale=0.72,
+                )
+                # Permanent transferring proton + bridge bonds in lane space
+                hp_grp = add_empty(f"{prefix}_{w_tag}_HPGrp_{h_idx}", (sx, sy, sz), parent=lane)
+                hp_sph = add_sphere(f"{prefix}_{w_tag}_HPSph_{h_idx}", R_H, (0.0, 0.0, 0.0), mats["H_plus"], parent=hp_grp, segments=8, rings=6)
+                hp_bdg = add_monoatomic_badge_3d(
+                    bpy, f"{prefix}_{w_tag}_HPBdg_{h_idx}", sphere_r=0.25 * A_SCALE_AR3, charge_str="+",
+                    badge_bg_mat=mats["badge_bg"], badge_fg_mat=mats["badge_fg"], parent=hp_grp, badge_scale=0.66,
+                )
+                hp_bdg.scale = (0.001, 0.001, 0.001)
+                b_from_w = create_unit_bond(bpy, f"{prefix}_{w_tag}_BFromW_{h_idx}", R_B * 0.9, mats["bond"], parent=lane)
+                b_to_c = create_unit_bond(bpy, f"{prefix}_{w_tag}_BToC_{h_idx}", R_B * 0.9, mats["bond"], parent=lane)
 
-            lift_pos = (co3_pos[0], co3_pos[1], co3_pos[2] + 0.024)
-            h2co3 = build_h2co3_neutral(f"{prefix}_{w_tag}_H2CO3", co3_pos, lane)
-            key_scale(h2co3, F_TRANS, (0.001, 0.001, 0.001))
-            key_scale(h2co3, f_h2co3 - 1, (0.001, 0.001, 0.001))
-            key_scale(h2co3, f_h2co3, (1.0, 1.0, 1.0))
-            key_scale(h2co3, f_split - 1, (1.0, 1.0, 1.0))
-            key_scale(h2co3, f_split, (0.001, 0.001, 0.001))
-            key_scale(h2co3, FRAME_END, (0.001, 0.001, 0.001))
-            key_loc(h2co3, f_h2co3, co3_pos)
-            key_loc(h2co3, f_split - 1, lift_pos)
+                atk_rigs.append({
+                    "start": Vector((sx, sy, sz)),
+                    "t_off": t_off,
+                    "fa": fa,
+                    "fh": fh,
+                    "w_grp": w_grp,
+                    "wh1": wh1, "wh2": wh2, "wb1": wb1, "wb2": wb2,
+                    "w_brk": w_brk,
+                    "h3o_1": h3o_p["H1"] * A_SCALE_AR3,
+                    "h3o_2": h3o_p["H2"] * A_SCALE_AR3,
+                    "h3o_3": h3o_p["H3"] * A_SCALE_AR3,
+                    "h2o_1": h2o_p["H1"] * A_SCALE_AR3,
+                    "h2o_2": h2o_p["H2"] * A_SCALE_AR3,
+                    "hp_grp": hp_grp, "hp_sph": hp_sph, "hp_bdg": hp_bdg,
+                    "b_from_w": b_from_w, "b_to_c": b_to_c,
+                    "prev": {},
+                })
 
-            # 2) Two sequential [H3O]+ ions attacking the two oxygens of [CO3]2- -> [HCO3]- -> H2CO3, leaving H2O behind!
-            target_frames = [(f_start, f_hco3, (-0.015, 0.0, 0.005)), (f_hco3 - 4, f_h2co3, (0.015, 0.0, 0.005))]
-            for h_idx, ((sx, sy, sz), (fa, f_hit, off_o)) in enumerate(zip(h3o_starts, target_frames)):
-                h3o_atk = build_h3o_ion(f"{prefix}_{w_tag}_AtkH3O_{h_idx}", (sx, sy, sz), mats, lane, A_SCALE_AR3, with_bracket=True, badge_scale=0.72)
-                hit_pos = (co3_pos[0] + off_o[0], co3_pos[1], co3_pos[2] + off_o[2])
-                key_loc(h3o_atk, F_TRANS, (sx, sy, sz))
-                key_loc(h3o_atk, fa, (sx, sy, sz))
-                key_loc(h3o_atk, f_hit - 3, hit_pos)
-                key_scale(h3o_atk, F_TRANS, (1.0, 1.0, 1.0))
-                key_scale(h3o_atk, f_hit - 3, (1.0, 1.0, 1.0))
-                key_scale(h3o_atk, f_hit - 2, (0.001, 0.001, 0.001))
-                key_scale(h3o_atk, FRAME_END, (0.001, 0.001, 0.001))
+            # Permanent CO2 & H2O products emerging smoothly at f_split without 1-frame snap!
+            lift_v = co3_v + Vector((0.0, 0.0, 0.022))
+            co2_prod = build_co2_linear(f"{prefix}_{w_tag}_ProdCO2", tuple(lift_v), mats, lane, A_SCALE_AR3)
+            h2o_prod = build_h2o_bent(f"{prefix}_{w_tag}_ProdH2O", tuple(lift_v), mats, lane, A_SCALE_AR3)
 
-                # Momentary white H+ (0.5 + '+') between H3O+ and CO3 oxygen
-                hp_mid = build_momentary_h_plus(f"{prefix}_{w_tag}_TmpH_{h_idx}", hit_pos, mats, lane, A_SCALE_AR3, badge_scale=0.68)
-                key_scale(hp_mid, F_TRANS, (0.001, 0.001, 0.001))
-                key_scale(hp_mid, f_hit - 3, (0.001, 0.001, 0.001))
-                key_scale(hp_mid, f_hit - 2, (1.0, 1.0, 1.0))
-                key_scale(hp_mid, f_hit - 1, (1.0, 1.0, 1.0))
-                key_scale(hp_mid, f_hit, (0.001, 0.001, 0.001))
-                key_scale(hp_mid, FRAME_END, (0.001, 0.001, 0.001))
-
-                # Residual neutral H2O released from [H3O]+ after donating H+
-                w_res = build_h2o_bent(f"{prefix}_{w_tag}_ResH2O_{h_idx}", hit_pos, mats, lane, A_SCALE_AR3 * 0.9, solvent=True)
-                key_scale(w_res, F_TRANS, (0.001, 0.001, 0.001))
-                key_scale(w_res, f_hit - 2, (0.001, 0.001, 0.001))
-                key_scale(w_res, f_hit - 1, (1.0, 1.0, 1.0))
-                key_loc(w_res, f_hit - 1, hit_pos)
-                key_loc(w_res, min(FRAME_END, f_hit + 36), (sx * 0.85, sy * 0.85, min(0.130, sz)))
-
-            # 3) Ca2+ hydrated and carried away by H2O (O facing Ca2+, NOT H3O+!)
-            ca_obj = build_ca2_ion(f"{prefix}_{w_tag}_Ca2", ca_pos, lane)
-            hydr_shell = build_hydration_shell_h2o(f"{prefix}_{w_tag}_CaHydr", ca_obj)
-            # Hydration shell approaches & surrounds Ca2+ as carbonate departs (f_h2co3)
-            key_scale(hydr_shell, F_TRANS, (0.001, 0.001, 0.001))
-            key_scale(hydr_shell, f_hco3, (0.001, 0.001, 0.001))
-            key_scale(hydr_shell, f_h2co3, (1.0, 1.0, 1.0))
-            key_scale(hydr_shell, FRAME_END, (1.0, 1.0, 1.0))
-
-            key_loc(ca_obj, F_TRANS, ca_pos)
-            key_loc(ca_obj, f_h2co3, ca_pos)
-            key_loc(ca_obj, f_split, (ca_pos[0] * 1.45, ca_pos[1] * 1.35, ca_pos[2] + 0.032))
-            for f in range(f_split + 14, FRAME_END + 1, 24):
-                u = (f - f_split) / max(1, FRAME_END - f_split)
-                ang_ca = u * math.pi * 1.8 + phase_seed
-                cx_f = ca_pos[0] * 1.25 + 0.040 * math.sin(ang_ca)
-                cy_f = ca_pos[1] * 1.15 + 0.026 * math.cos(ang_ca * 0.9)
-                cz_f = ca_pos[2] + 0.034 + 0.048 * min(1.0, u * 1.3) + 0.008 * math.sin(ang_ca * 1.3)
-                key_loc(ca_obj, f, (cx_f, cy_f, min(0.128, cz_f)))
-
-            # 4) Product H2O(l) & rising linear CO2(g) from H2CO3 decomposition
-            h2o_start = (lift_pos[0] - 0.012, lift_pos[1] + 0.008, lift_pos[2])
-            h2o_prod = build_h2o_bent(f"{prefix}_{w_tag}_ProdH2O", h2o_start, mats, lane, A_SCALE_AR3)
-            key_scale(h2o_prod, F_TRANS, (0.001, 0.001, 0.001))
-            key_scale(h2o_prod, f_split - 1, (0.001, 0.001, 0.001))
-            key_scale(h2o_prod, f_split, (1.0, 1.0, 1.0))
-            for f in range(f_split, FRAME_END + 1, 24):
-                u = (f - f_split) / max(1, FRAME_END - f_split)
-                sign_x = 1.0 if int(phase_seed) % 2 == 0 else -1.0
-                key_loc(h2o_prod, f, (
-                    h2o_start[0] - 0.024 * u * sign_x,
-                    h2o_start[1] + 0.018 * math.sin(u * math.pi + phase_seed),
-                    min(0.126, h2o_start[2] + 0.042 * u),
-                ))
-
-            co2_start = (lift_pos[0] + 0.010, lift_pos[1] - 0.006, lift_pos[2] + 0.004)
-            co2_prod = build_co2_linear(f"{prefix}_{w_tag}_ProdCO2", co2_start, mats, lane, A_SCALE_AR3)
-            key_scale(co2_prod, F_TRANS, (0.001, 0.001, 0.001))
-            key_scale(co2_prod, f_split - 1, (0.001, 0.001, 0.001))
-            key_scale(co2_prod, f_split, (1.0, 1.0, 1.0))
+            prev_c = {}
             rise_span = 76 if is_strong else 108
-            for f in range(f_split, FRAME_END + 1, 16):
-                u = min(1.0, (f - f_split) / rise_span)
-                drift = max(0.0, (f - (f_split + rise_span)) / max(1, FRAME_END - f_split))
-                key_loc(co2_prod, f, (
-                    co2_start[0] + 0.012 * math.sin(u * math.pi * 2.0 + phase_seed),
-                    co2_start[1] + 0.008 * math.cos(u * math.pi * 1.5 + phase_seed),
-                    co2_start[2] + 0.132 * u + 0.016 * drift,
-                ))
-                key_rot(co2_prod, f, (0.2 + u * 0.5, 0.3 + u * 0.7, 0.4 + u * 1.0))
+            for f in range(F_TRANS, FRAME_END + 1, 4):
+                # Carbonate lift toward H2CO3 -> split
+                if f < f_hco3:
+                    c_pos = co3_v
+                elif f < f_split:
+                    u_lift = smoothstep((f - f_hco3) / max(1, f_split - f_hco3))
+                    c_pos = co3_v.lerp(lift_v, u_lift)
+                else:
+                    c_pos = lift_v
+
+                if f < f_split:
+                    key_loc(carb_grp, f, tuple(c_pos))
+                    # Smooth transition out at split (6 frames) rather than 1-frame blink
+                    u_out = smoothstep(max(0.0, (f - (f_split - 6)) / 6.0)) if f >= f_split - 6 else 0.0
+                    c_sc = max(0.001, 1.0 - u_out * 0.999)
+                    key_scale(carb_grp, f, (c_sc, c_sc, c_sc))
+                else:
+                    key_scale(carb_grp, f, (0.001, 0.001, 0.001))
+
+                # Brackets & resonance transition smoothly: [CO3]2- (F_TRANS..f_hco3) -> [HCO3]- (f_hco3..f_h2co3) -> neutral H2CO3
+                u_to_1 = smoothstep((f - (f_hco3 - 6)) / 8.0) if f >= f_hco3 - 6 else 0.0
+                u_to_0 = smoothstep((f - (f_h2co3 - 6)) / 8.0) if f >= f_h2co3 - 6 else 0.0
+                sc_2m = max(0.001, 1.0 - u_to_1 * 0.999)
+                sc_1m = max(0.001, min(u_to_1, 1.0 - u_to_0 * 0.999))
+                key_scale(res_c, f, (sc_2m, sc_2m, sc_2m))
+                key_scale(brk_2m, f, (sc_2m, sc_2m, sc_2m))
+                key_scale(brk_1m, f, (sc_1m, sc_1m, sc_1m))
+
+                # Keep internal carbonate bonds locked to O[0..2]
+                for b_obj, o_pt, bk in [(b_o0, o_locs[0], "b0"), (b_o1, o_locs[1], "b1"), (b_o2, o_locs[2], "b2")]:
+                    prev_c[bk] = key_dynamic_bond(b_obj, f, (0, 0, 0), o_pt, 1.0, prev_c.get(bk))
+
+                # Animate each attacking [H3O]+ -> proton bridge -> residual H2O
+                for r_i, ar in enumerate(atk_rigs):
+                    fa, fh = ar["fa"], ar["fh"]
+                    sign_x = -1.0 if r_i == 0 else 1.0
+                    contact_w = c_pos + ar["t_off"] + Vector((sign_x * 2.1 * A_SCALE_AR3, 0.0, 0.0))
+                    h_attach_target = c_pos + ar["t_off"] + Vector((sign_x * 0.88 * A_SCALE_AR3, 0.0, -0.35 * A_SCALE_AR3))
+
+                    if f < fa:
+                        ang = f * 0.045 + r_i * 2.0 + phase_seed
+                        w_pos = ar["start"] + Vector((0.007 * math.cos(ang), 0.006 * math.sin(ang), 0.005 * math.sin(ang * 0.8)))
+                        key_loc(ar["w_grp"], f, tuple(w_pos))
+                        key_scale(ar["w_brk"], f, (1.0, 1.0, 1.0))
+                        key_loc(ar["wh1"], f, tuple(ar["h3o_1"]))
+                        key_loc(ar["wh2"], f, tuple(ar["h3o_2"]))
+                        ar["prev"]["b1"] = key_dynamic_bond(ar["wb1"], f, (0, 0, 0), ar["h3o_1"], 1.0, ar["prev"].get("b1"))
+                        ar["prev"]["b2"] = key_dynamic_bond(ar["wb2"], f, (0, 0, 0), ar["h3o_2"], 1.0, ar["prev"].get("b2"))
+
+                        hp_w = w_pos + ar["h3o_3"]
+                        key_loc(ar["hp_grp"], f, tuple(hp_w))
+                        key_scale(ar["hp_sph"], f, (1.0, 1.0, 1.0))
+                        key_scale(ar["hp_bdg"], f, (0.001, 0.001, 0.001))
+                        ar["prev"]["fw"] = key_dynamic_bond(ar["b_from_w"], f, w_pos, hp_w, 1.0, ar["prev"].get("fw"))
+                        ar["prev"]["tc"] = key_dynamic_bond(ar["b_to_c"], f, hp_w, c_pos + ar["t_off"], 0.001, ar["prev"].get("tc"))
+                    elif f <= fh + 8:
+                        # Approach + continuous proton transfer onto carbonate oxygen!
+                        span_a = max(1, (fh - fa) * 0.55)
+                        u_app = smoothstep(min(1.0, (f - fa) / span_a))
+                        u_tr = max(0.0, min(1.0, (f - (fa + span_a * 0.7)) / max(1.0, (fh + 8) - (fa + span_a * 0.7))))
+                        w_pos = ar["start"].lerp(contact_w, u_app)
+                        key_loc(ar["w_grp"], f, tuple(w_pos))
+
+                        p_rel = smoothstep(u_tr)
+                        h1_l = ar["h3o_1"].lerp(ar["h2o_1"], p_rel)
+                        h2_l = ar["h3o_2"].lerp(ar["h2o_2"], p_rel)
+                        key_loc(ar["wh1"], f, tuple(h1_l))
+                        key_loc(ar["wh2"], f, tuple(h2_l))
+                        ar["prev"]["b1"] = key_dynamic_bond(ar["wb1"], f, (0, 0, 0), h1_l, 1.0, ar["prev"].get("b1"))
+                        ar["prev"]["b2"] = key_dynamic_bond(ar["wb2"], f, (0, 0, 0), h2_l, 1.0, ar["prev"].get("b2"))
+
+                        brk_w = max(0.001, 1.0 - smoothstep(u_tr * 1.4))
+                        key_scale(ar["w_brk"], f, (brk_w, brk_w, brk_w))
+
+                        hp_start = w_pos + ar["h3o_3"]
+                        hp_w = hp_start.lerp(h_attach_target, smoothstep(u_tr))
+                        # Smooth dip 3.0 -> 0.5 -> 3.0 on H while crossing
+                        if 0.15 < u_tr < 0.85:
+                            su = math.sin(math.pi * (u_tr - 0.15) / 0.70)
+                            hsc = 1.0 - 0.833 * (su ** 1.3)
+                            hbsc = su ** 0.85
+                        else:
+                            hsc = 1.0
+                            hbsc = 0.001
+                        if f >= f_split - 4:
+                            # Fade out with carb_grp as H2CO3 splits
+                            fade = max(0.001, 1.0 - smoothstep((f - (f_split - 4)) / 5.0) * 0.999)
+                            hsc *= fade
+                            hbsc = 0.001
+
+                        key_loc(ar["hp_grp"], f, tuple(hp_w))
+                        key_scale(ar["hp_sph"], f, (max(0.001, hsc), max(0.001, hsc), max(0.001, hsc)))
+                        key_scale(ar["hp_bdg"], f, (max(0.001, hbsc), max(0.001, hbsc), max(0.001, hbsc)))
+
+                        th_old = max(0.001, 1.0 - smoothstep(max(0.0, (u_tr - 0.20) / 0.45)))
+                        th_new = 0.001 if u_tr < 0.15 else min(1.0, smoothstep((u_tr - 0.15) / 0.55))
+                        if f >= f_split - 4:
+                            th_new *= max(0.001, 1.0 - smoothstep((f - (f_split - 4)) / 5.0) * 0.999)
+                        ar["prev"]["fw"] = key_dynamic_bond(ar["b_from_w"], f, w_pos, hp_w, th_old, ar["prev"].get("fw"))
+                        ar["prev"]["tc"] = key_dynamic_bond(ar["b_to_c"], f, hp_w, c_pos + ar["t_off"], th_new, ar["prev"].get("tc"))
+                    else:
+                        # Residual H2O drifts smoothly back into solution while attached H stays inside carb_grp until f_split
+                        u_back = smoothstep(min(1.0, (f - (fh + 8)) / 40.0))
+                        w_pos = contact_w.lerp(ar["start"] * 0.85, u_back) + Vector((0.0, 0.005 * math.sin(f * 0.05), 0.0))
+                        key_loc(ar["w_grp"], f, tuple(w_pos))
+                        key_scale(ar["w_brk"], f, (0.001, 0.001, 0.001))
+                        key_loc(ar["wh1"], f, tuple(ar["h2o_1"]))
+                        key_loc(ar["wh2"], f, tuple(ar["h2o_2"]))
+                        ar["prev"]["b1"] = key_dynamic_bond(ar["wb1"], f, (0, 0, 0), ar["h2o_1"], 1.0, ar["prev"].get("b1"))
+                        ar["prev"]["b2"] = key_dynamic_bond(ar["wb2"], f, (0, 0, 0), ar["h2o_2"], 1.0, ar["prev"].get("b2"))
+
+                        if f < f_split:
+                            hp_w = h_attach_target
+                            fade = max(0.001, 1.0 - smoothstep((f - (f_split - 6)) / 6.0) * 0.999) if f >= f_split - 6 else 1.0
+                            key_loc(ar["hp_grp"], f, tuple(hp_w))
+                            key_scale(ar["hp_sph"], f, (fade, fade, fade))
+                            key_scale(ar["hp_bdg"], f, (0.001, 0.001, 0.001))
+                            ar["prev"]["fw"] = key_dynamic_bond(ar["b_from_w"], f, w_pos, hp_w, 0.001, ar["prev"].get("fw"))
+                            ar["prev"]["tc"] = key_dynamic_bond(ar["b_to_c"], f, hp_w, c_pos + ar["t_off"], fade, ar["prev"].get("tc"))
+                        else:
+                            key_scale(ar["hp_sph"], f, (0.001, 0.001, 0.001))
+                            key_scale(ar["hp_bdg"], f, (0.001, 0.001, 0.001))
+                            ar["prev"]["fw"] = key_dynamic_bond(ar["b_from_w"], f, w_pos, h_attach_target, 0.001, ar["prev"].get("fw"))
+                            ar["prev"]["tc"] = key_dynamic_bond(ar["b_to_c"], f, h_attach_target, c_pos + ar["t_off"], 0.001, ar["prev"].get("tc"))
+
+                # Product CO2 & H2O emerge smoothly over 6 frames at f_split
+                if f < f_split - 6:
+                    key_scale(co2_prod, f, (0.001, 0.001, 0.001))
+                    key_scale(h2o_prod, f, (0.001, 0.001, 0.001))
+                else:
+                    u_in = smoothstep(min(1.0, (f - (f_split - 6)) / 8.0))
+                    sc_p = max(0.001, u_in)
+                    key_scale(co2_prod, f, (sc_p, sc_p, sc_p))
+                    key_scale(h2o_prod, f, (sc_p, sc_p, sc_p))
+                    u_rise = min(1.0, max(0.0, (f - f_split) / rise_span))
+                    drift = max(0.0, (f - (f_split + rise_span)) / max(1, FRAME_END - f_split))
+                    key_loc(co2_prod, f, (
+                        lift_v.x + 0.010 + 0.012 * math.sin(u_rise * math.pi * 2.0 + phase_seed),
+                        lift_v.y - 0.006 + 0.008 * math.cos(u_rise * math.pi * 1.5 + phase_seed),
+                        lift_v.z + 0.132 * u_rise + 0.016 * drift,
+                    ))
+                    key_rot(co2_prod, f, (0.2 + u_rise * 0.5, 0.3 + u_rise * 0.7, 0.4 + u_rise * 1.0))
+                    u_w = smoothstep(min(1.0, max(0.0, (f - f_split) / max(1, FRAME_END - f_split))))
+                    sign_x = 1.0 if int(phase_seed) % 2 == 0 else -1.0
+                    key_loc(h2o_prod, f, (
+                        lift_v.x - 0.010 - 0.024 * u_w * sign_x,
+                        lift_v.y + 0.008 + 0.018 * math.sin(u_w * math.pi + phase_seed),
+                        min(0.126, lift_v.z + 0.042 * u_w),
+                    ))
+                    key_rot(h2o_prod, f, (u_w * 0.8, u_w * 1.1, u_w * 0.6))
+
+            # Ca2+ hydrated by 3 ALREADY-VISIBLE H2O molecules swimming smoothly in from solution (O facing Ca2+!)
+            ca_obj = build_ca2_ion(f"{prefix}_{w_tag}_Ca2", ca_pos, lane)
+            hydr_dist = R_CA + atom_radius("O", A_SCALE_AR3) * 1.45
+            hydr_waters = []
+            for k, deg in enumerate((35.0, 155.0, 275.0)):
+                rad = math.radians(deg)
+                target_off = Vector((hydr_dist * math.cos(rad), 0.0, hydr_dist * math.sin(rad)))
+                # Start swimming in solution above/beside the crystal
+                start_w = Vector((ca_pos[0] + 0.045 * math.cos(rad), 0.030 * math.sin(rad + phase_seed), 0.095 + 0.018 * math.sin(rad)))
+                hw = build_h2o_bent(f"{prefix}_{w_tag}_HydrH2O_{k}", tuple(start_w), mats, lane, A_SCALE_AR3 * 0.85, solvent=False)
+                hydr_waters.append((hw, start_w, target_off, rad))
+
+            for f in range(F_TRANS, FRAME_END + 1, 8):
+                if f <= f_h2co3:
+                    ca_curr = Vector(ca_pos)
+                elif f <= f_split:
+                    u_det = smoothstep((f - f_h2co3) / max(1, f_split - f_h2co3))
+                    ca_curr = Vector(ca_pos).lerp(Vector((ca_pos[0] * 1.45, ca_pos[1] * 1.35, ca_pos[2] + 0.032)), u_det)
+                else:
+                    u = (f - f_split) / max(1, FRAME_END - f_split)
+                    ang_ca = u * math.pi * 1.8 + phase_seed
+                    ca_curr = Vector((
+                        ca_pos[0] * 1.25 + 0.038 * math.sin(ang_ca),
+                        ca_pos[1] * 1.15 + 0.024 * math.cos(ang_ca * 0.9),
+                        min(0.126, ca_pos[2] + 0.034 + 0.046 * min(1.0, u * 1.3) + 0.008 * math.sin(ang_ca * 1.3)),
+                    ))
+                key_loc(ca_obj, f, tuple(ca_curr))
+
+                # Hydrating H2O molecules swim from solution directly to surround Ca2+ with O facing Ca2+!
+                u_sw = smoothstep(max(0.0, min(1.0, (f - f_hco3) / max(1, f_split - f_hco3))))
+                for hw, sw_pos, t_off, rad in hydr_waters:
+                    ang_f = f * 0.04 + rad + phase_seed
+                    amb = Vector((0.006 * math.cos(ang_f), 0.005 * math.sin(ang_f), 0.004 * math.sin(ang_f * 0.8))) * (1.0 - u_sw)
+                    w_pos = (sw_pos + amb).lerp(ca_curr + t_off, u_sw)
+                    key_loc(hw, f, tuple(w_pos))
+                    # Smoothly rotate so local +X points outward -> red O at local (0,0,0) faces Ca2+!
+                    key_rot(hw, f, (0.25 * math.sin(ang_f) * (1.0 - u_sw), -rad, 0.25 * math.cos(ang_f) * (1.0 - u_sw)))
 
         # 4-unit 2-layer Calcite Ionic Crystal
         u1_co3, u1_ca = ( 0.020,  0.016, 0.050), ( 0.020, -0.016, 0.050)
@@ -1456,18 +1494,17 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
         u4_co3, u4_ca = (-0.020,  0.016, 0.023), (-0.020, -0.016, 0.023)
 
         if is_strong:
-            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.044, 0.026, 0.106), (0.058, 0.010, 0.102)], 130, 146, 160, 174, 0.0)
-            add_dissolution_wave("Wave2", u2_co3, u2_ca, [(-0.062, -0.024, 0.098), (0.022, -0.040, 0.112)], 166, 184, 198, 214, 1.5)
-            add_dissolution_wave("Wave3", u3_co3, u3_ca, [(0.062, -0.030, 0.118), (-0.010, -0.046, 0.122)], 212, 230, 244, 260, 3.0)
-            add_dissolution_wave("Wave4", u4_co3, u4_ca, [(-0.066, 0.032, 0.122), (0.046, 0.038, 0.126)], 258, 276, 290, 306, 4.5)
+            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.044, 0.026, 0.106), (0.058, 0.010, 0.102)], 130, 148, 164, 178, 0.0)
+            add_dissolution_wave("Wave2", u2_co3, u2_ca, [(-0.062, -0.024, 0.098), (0.022, -0.040, 0.112)], 166, 186, 202, 216, 1.5)
+            add_dissolution_wave("Wave3", u3_co3, u3_ca, [(0.062, -0.030, 0.118), (-0.010, -0.046, 0.122)], 212, 232, 248, 262, 3.0)
+            add_dissolution_wave("Wave4", u4_co3, u4_ca, [(-0.066, 0.032, 0.122), (0.046, 0.038, 0.126)], 258, 278, 294, 308, 4.5)
         else:
-            # AR 3B: 1 slow wave (1/4 eroded) + 3/4 intact crystal + EXACTLY 4 intact CH3COOH molecules!
             add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.056, 0.026, 0.114), (0.064, 0.010, 0.112)], 148, 206, 248, 278, 0.8)
             for tag_s, c_pos, ca_p in [("U2", u2_co3, u2_ca), ("U3", u3_co3, u3_ca), ("U4", u4_co3, u4_ca)]:
-                build_co3_ion(f"{prefix}_{tag_s}_IntactCO3", c_pos, lane)
+                build_static_co3_ion(f"{prefix}_{tag_s}_IntactCO3", c_pos, lane)
                 build_ca2_ion(f"{prefix}_{tag_s}_IntactCa", ca_p, lane)
 
-            # Client revision: reduce CH3COOH molecules to 4 so scene is clean and uncluttered!
+            # AR 3B: strictly 4 intact CH3COOH molecules
             intact_spots = [
                 (-0.072, -0.026, 0.092),
                 ( 0.070,  0.024, 0.112),
@@ -1475,13 +1512,12 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                 ( 0.058, -0.034, 0.088),
             ]
             for m_i, (mx, my, mz) in enumerate(intact_spots):
-                mol, _ = build_intact_ch3cooh_static(f"{prefix}_IntactCH3COOH_{m_i}", (mx, my, mz), mats, lane, A_SCALE_AR3, include_h=True)
-                for f in range(F_TRANS, FRAME_END + 1, 28):
-                    ang = f * 0.032 + m_i * 1.5
+                mol = build_intact_ch3cooh_static(f"{prefix}_IntactCH3COOH_{m_i}", (mx, my, mz), mats, lane, A_SCALE_AR3)
+                for f in range(F_TRANS, FRAME_END + 1, 20):
+                    ang = f * 0.035 + m_i * 1.5
                     key_loc(mol, f, (mx + 0.010 * math.cos(ang), my + 0.008 * math.sin(ang), min(0.132, mz + 0.007 * math.sin(ang * 0.8))))
-                    key_rot(mol, f, (ang * 0.30, ang * 0.22, ang * 0.40))
+                    key_rot(mol, f, (ang * 0.28, ang * 0.22, ang * 0.36))
 
-        # Free spectator anions ([NO3]- for HNO3 | [CH3COO]- for CH3COOH) WITH brackets & '-' badges!
         if is_strong:
             anion_bases = [
                 (-0.074, 0.030, 0.082), (0.072, -0.028, 0.088), (0.044, 0.040, 0.122), (-0.056, -0.040, 0.120),
@@ -1495,14 +1531,14 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                 if is_strong
                 else build_ch3coo_resonance(f"{prefix}_FreeAc_{a_i}", (bx, by, bz), mats, lane, A_SCALE_AR3, with_bracket=True, badge_scale=0.72)
             )
-            for f in range(F_TRANS, FRAME_END + 1, 24):
-                ang = f * 0.044 + a_i * 1.3
+            for f in range(F_TRANS, FRAME_END + 1, 20):
+                ang = f * 0.045 + a_i * 1.3
                 key_loc(an, f, (
                     bx + 0.014 * math.cos(ang),
                     by + 0.012 * math.sin(ang * 1.15),
                     min(0.130, max(0.070, bz + 0.010 * math.sin(ang * 0.85))),
                 ))
-                key_rot(an, f, (ang * 0.25, ang * 0.20, ang * 0.35))
+                key_rot(an, f, (ang * 0.22, ang * 0.18, ang * 0.30))
 
     if mode == "hno3":
         build_molecular_reaction_lane("HNO3", 0.0, is_strong=True)
@@ -1523,16 +1559,13 @@ if __name__ == "__main__":
         _build_ar1_scene("ch3cooh", "ar1_ch3cooh_off", switch_on=False)
         _build_ar1_scene("both", "ar1_acid_dissociation", switch_on=True)
         _build_ar1_scene("both", "ar1_acid_dissociation_off", switch_on=False)
-        print("CHEMAR V2.1: AR1 (6 VARIANTS ON/OFF WITH [H3O]+ & SWITCH) EXPORTED.")
     elif "--ar2-only" in sys.argv:
         _build_bronsted_proton_transfer("hno3", "ar2_bronsted_lowry")
         _build_bronsted_proton_transfer("ch3cooh", "ar2_ch3cooh")
-        print("CHEMAR V2.1: AR2 (2 VARIANTS CONTACT-FIRST) EXPORTED.")
     elif "--ar3-only" in sys.argv:
         _build_ar3_scene("hno3", "ar3_hno3")
         _build_ar3_scene("ch3cooh", "ar3_ch3cooh")
         _build_ar3_scene("both", "ar3_caco3_reaction")
-        print("CHEMAR V2.1: AR3 (3 VARIANTS WITH [HCO3]-, H2CO3, H2O->Ca2+ & 4 CH3COOH) EXPORTED.")
     else:
         _build_ar1_scene("hno3", "ar1_hno3", switch_on=True)
         _build_ar1_scene("hno3", "ar1_hno3_off", switch_on=False)
@@ -1545,4 +1578,4 @@ if __name__ == "__main__":
         _build_ar3_scene("hno3", "ar3_hno3")
         _build_ar3_scene("ch3cooh", "ar3_ch3cooh")
         _build_ar3_scene("both", "ar3_caco3_reaction")
-        print("CHEMAR V2.1: ALL AR1 (6), AR2 (2), AR3 (3) EXPORTED SUCCESSFULLY.")
+        print("CHEMAR V2.2: ALL AR1 (6), AR2 (2), AR3 (3) CONTINUOUS RIGS EXPORTED SUCCESSFULLY.")
