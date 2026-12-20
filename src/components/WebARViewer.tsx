@@ -237,14 +237,23 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     };
   }, [cameraMode, lang]);
 
-  // Listen for native fullscreen exit
+  // Listen for native fullscreen exit & Escape key for CSS fullscreen fallback (iOS Safari / iframes)
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
     document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
-  }, []);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullscreen]);
 
   const togglePlay = () => {
     const el = viewerRef.current;
@@ -380,15 +389,29 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
   const toggleFullscreen = async () => {
     const container = stageContainerRef.current;
     if (!container) return;
-    if (!document.fullscreenElement) {
-      try {
-        await container.requestFullscreen();
-      } catch {
-        setIsFullscreen((prev) => !prev);
-      }
-    } else {
-      await document.exitFullscreen();
+    if (document.fullscreenElement) {
+      await document.exitFullscreen?.();
+      setIsFullscreen(false);
+      return;
     }
+    if (isFullscreen) {
+      setIsFullscreen(false);
+      return;
+    }
+    if (document.fullscreenEnabled && typeof container.requestFullscreen === "function") {
+      try {
+        await Promise.race([
+          container.requestFullscreen(),
+          new Promise<void>((resolve) => setTimeout(resolve, 180)),
+        ]);
+        if (document.fullscreenElement) {
+          return;
+        }
+      } catch {
+        // Fall through to CSS fixed fullscreen fallback (iPhone Safari / restricted iframes)
+      }
+    }
+    setIsFullscreen(true);
   };
 
   const handleActivateAR = async () => {
@@ -844,8 +867,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     <div className="@container min-w-0 space-y-3 sm:space-y-4">
       <div
         ref={stageContainerRef}
-        className={`relative w-full min-w-0 max-w-full select-none overflow-hidden rounded-2xl border border-[#d5e2df] bg-gradient-to-b from-[#eaf4f2] to-[#f8fbfa] shadow-sm ${
-          isFullscreen ? "fixed inset-0 z-50 h-dvh w-screen rounded-none" : "h-[370px] sm:h-[440px] lg:h-[460px]"
+        className={`w-full min-w-0 max-w-full select-none overflow-hidden border border-[#d5e2df] bg-gradient-to-b from-[#eaf4f2] to-[#f8fbfa] shadow-sm ${
+          isFullscreen
+            ? "fixed inset-0 z-50 h-dvh w-screen rounded-none"
+            : "relative h-[min(370px,62dvh)] rounded-2xl sm:h-[min(440px,68dvh)] lg:h-[min(460px,72dvh)]"
         }`}
       >
         {/* Webcam fallback video layer behind model-viewer */}
@@ -860,7 +885,13 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         )}
 
         {/* Top overlay bar: compact module badge + single-row camera/view actions */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2">
+        <div
+          className={`pointer-events-none absolute z-10 flex items-center justify-between gap-2 ${
+            isFullscreen
+              ? "inset-x-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))]"
+              : "inset-x-3 top-3"
+          }`}
+        >
           <div className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#d5e2df] bg-white/90 px-2.5 py-1 text-xs font-bold text-[#102a24] shadow-sm backdrop-blur">
             <span className="inline-block h-2 w-2 rounded-full bg-[#0d6e5c]" aria-hidden="true" />
             <span>{moduleData.code}</span>
@@ -871,7 +902,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               type="button"
               onClick={handleZoomIn}
               title={lang === "id" ? "Perbesar" : "Zoom In"}
-              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white md:h-10 md:w-10"
               aria-label={lang === "id" ? "Perbesar model" : "Zoom in model"}
             >
               <ZoomIn className="h-4 w-4" aria-hidden="true" />
@@ -881,7 +912,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               type="button"
               onClick={handleResetCamera}
               title={lang === "id" ? "Reset Kamera" : "Reset Camera"}
-              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white md:h-10 md:w-10"
               aria-label={lang === "id" ? "Reset kamera" : "Reset camera"}
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -899,7 +930,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                     ? "Layar penuh"
                     : "Fullscreen"
               }
-              className="compact-pill inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white"
+              className="compact-pill inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#d5e2df] bg-white/90 text-[#102a24] shadow-sm backdrop-blur hover:bg-white md:h-10 md:w-10"
             >
               {isFullscreen ? (
                 <Minimize2 className="h-4 w-4" aria-hidden="true" />
@@ -1288,8 +1319,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
           </div>
         )}
 
-        {/* Primary Launch AR CTA at bottom-right */}
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-center justify-end gap-2 sm:justify-between">
+        {/* Primary Launch AR CTA at bottom-right (safe-area aware when fullscreen) */}
+        <div
+          className={`pointer-events-none absolute z-10 flex items-center justify-end gap-2 sm:justify-between ${
+            isFullscreen
+              ? "inset-x-[max(0.75rem,env(safe-area-inset-left))] bottom-[max(0.75rem,env(safe-area-inset-bottom))]"
+              : "inset-x-3 bottom-3"
+          }`}
+        >
           <span className="hidden rounded-lg bg-white/85 px-2.5 py-1 text-[11px] text-[#4a6660] backdrop-blur sm:inline-block">
             {lang === "id"
               ? "Seret untuk memutar · Cubit untuk zoom"
@@ -1392,7 +1429,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             step={0.1}
             value={Math.min(currentTime, duration)}
             onChange={(e) => seekTo(Number(e.target.value))}
-            className="h-2 w-full cursor-pointer accent-[#0d6e5c]"
+            className="h-10 w-full cursor-pointer accent-[#0d6e5c] md:h-7"
           />
         </div>
       </div>

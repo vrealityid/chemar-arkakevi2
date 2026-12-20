@@ -98,7 +98,7 @@ export function MoodleEmbedDialog({
             type="button"
             onClick={onClose}
             aria-label={lang === "id" ? "Tutup dialog" : "Close dialog"}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#d5e2df] text-[#4a6660] hover:bg-[#f4f7f6]"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#d5e2df] text-[#4a6660] hover:bg-[#f4f7f6] md:h-10 md:w-10"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -122,7 +122,7 @@ export function MoodleEmbedDialog({
               <button
                 type="button"
                 onClick={() => copyText("url", directUrl)}
-                className="compact-pill inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#0d6e5c] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white hover:bg-[#095446]"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0d6e5c] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-white hover:bg-[#095446] md:min-h-[36px]"
               >
                 {copiedKey === "url" ? (
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -158,7 +158,7 @@ export function MoodleEmbedDialog({
               <button
                 type="button"
                 onClick={() => copyText("iframe", iframeSnippet)}
-                className="compact-pill inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0d6e5c] bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-[#0d6e5c] hover:bg-[#e6f4f1]"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[#0d6e5c] bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-[#0d6e5c] hover:bg-[#e6f4f1] md:min-h-[36px]"
               >
                 {copiedKey === "iframe" ? (
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />

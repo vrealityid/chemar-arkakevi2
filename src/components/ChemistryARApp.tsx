@@ -141,13 +141,13 @@ export function ChemistryARApp() {
               <div
                 role="group"
                 aria-label={lang === "id" ? "Pilih Bahasa" : "Language Switcher"}
-                className="inline-flex min-h-[40px] items-center rounded-xl border border-[#d5e2df] bg-[#f4f7f6] p-1"
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-[#d5e2df] bg-[#f4f7f6] p-1 md:min-h-[40px]"
               >
                 <button
                   type="button"
                   onClick={() => handleToggleLang("id")}
                   aria-pressed={lang === "id"}
-                  className={`compact-pill rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  className={`min-h-[40px] min-w-[44px] rounded-lg px-3 py-1.5 text-xs font-bold transition md:min-h-[34px] md:min-w-[38px] ${
                     lang === "id"
                       ? "bg-[#0d6e5c] text-white shadow-sm"
                       : "text-[#4a6660] hover:text-[#102a24]"
@@ -159,7 +159,7 @@ export function ChemistryARApp() {
                   type="button"
                   onClick={() => handleToggleLang("en")}
                   aria-pressed={lang === "en"}
-                  className={`compact-pill rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  className={`min-h-[40px] min-w-[44px] rounded-lg px-3 py-1.5 text-xs font-bold transition md:min-h-[34px] md:min-w-[38px] ${
                     lang === "en"
                       ? "bg-[#0d6e5c] text-white shadow-sm"
                       : "text-[#4a6660] hover:text-[#102a24]"
@@ -181,7 +181,7 @@ export function ChemistryARApp() {
               <button
                 type="button"
                 onClick={() => handleToggleLang(lang === "id" ? "en" : "id")}
-                className="compact-pill rounded-lg border border-[#d5e2df] bg-[#f4f7f6] px-2.5 py-1.5 text-xs font-bold text-[#102a24]"
+                className="min-h-[40px] rounded-lg border border-[#d5e2df] bg-[#f4f7f6] px-3 py-1.5 text-xs font-bold text-[#102a24] md:min-h-[34px]"
               >
                 {lang === "id" ? "ID / EN" : "EN / ID"}
               </button>

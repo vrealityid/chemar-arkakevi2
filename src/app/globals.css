@@ -68,7 +68,15 @@ model-viewer {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* High-contrast accessible focus ring */
+/* High-contrast accessible focus ring & native cursor affordance */
+:where(a[href], button:not(:disabled), [role="tab"], summary, select, input[type="range"]):not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+:where(button:disabled, [aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+
 :where(a:any-link, button, input, select):focus-visible {
   outline: 3px solid #0d6e5c;
   outline-offset: 2px;
