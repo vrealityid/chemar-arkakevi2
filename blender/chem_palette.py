@@ -13,43 +13,45 @@ import zipfile
 # Calm pedagogical animation FPS natively baked in GLB & USDZ
 SIM_FPS = 16
 
-# Standard CPK / Molymod colors (audited for contrast & zero element ambiguity):
+# Standard CPK / Molymod colors (Client Revision Spec — Zero Orange H, Matte Silver Doff Na+/Ca2+):
 # - O: Molymod Red (#e02426)
-# - N: CPK Royal Blue (#3073f0) — clearer contrast against pale aqua water than sky blue
+# - N: CPK Royal Blue (#3073f0)
 # - C: Molymod Black (#17171c)
-# - H (covalent): Molymod White (#f2f5fa)
-# - H+ (transferred/free proton highlight): Educational Orange (#ff6b0f) — radius STRICTLY < H_cov
+# - H (covalent & transferred H+): Molymod White (#f2f5fa) — NO orange anywhere
 # - S: Molymod Yellow (#f2d11f)
-# - Br: CPK Dark Red-Brown (#a62929) — real Bromothymol Blue substituent
-# - Na+: CPK Standard Violet (#9457eb) — prevents confusion with black Carbon
-# - Ca2+: Metallic Silver-Grey (#aeb8c2) — Molymod metal, avoids BTB green clash
+# - Br: CPK Dark Red-Brown (#a62929)
+# - Na+: Matte Silver-Grey Doff (#c2c7cc, non-glossy)
+# - Ca2+: Matte Silver-Grey Doff (#c2c7cc, non-glossy)
 MOLYMOD = {
     "O": (0.88, 0.14, 0.15, 1.0),
     "N": (0.19, 0.45, 0.94, 1.0),
     "C": (0.09, 0.09, 0.11, 1.0),
     "H_cov": (0.95, 0.96, 0.98, 1.0),
-    "H_plus": (1.00, 0.42, 0.06, 1.0),
+    "H_plus": (0.95, 0.96, 0.98, 1.0),
     "S": (0.95, 0.82, 0.12, 1.0),
     "Br": (0.65, 0.16, 0.16, 1.0),
-    "Na_plus": (0.58, 0.34, 0.92, 1.0),
-    "Ca2_plus": (0.68, 0.72, 0.76, 1.0),
+    "Na_plus": (0.76, 0.78, 0.80, 1.0),
+    "Ca2_plus": (0.76, 0.78, 0.80, 1.0),
     "Bond": (0.84, 0.86, 0.89, 1.0),
     "Bond_Double": (0.68, 0.73, 0.79, 1.0),
+    "Bracket": (0.14, 0.18, 0.24, 1.0),
+    "BadgeBg": (0.10, 0.13, 0.18, 1.0),
+    "BadgeFg": (0.98, 0.99, 1.00, 1.0),
 }
 
-# Unified physical basis (Angstroms):
-# Covalent radii (Cordero et al. 2008) for covalently bonded atoms & Shannon CN=6 ionic radii for Na+, Ca2+.
-# H_cov is gently floored to 0.36 A (true 0.31 A) for mobile AR legibility while preserving strict ordering:
-#   H_plus (0.30) < H_cov (0.36) < O (0.66) < N (0.71) < C (0.76) < Ca2+ (1.00) < Na+ (1.02) < S (1.05) < Br (1.14)
+# Unified relative radius basis (normalized to client diameter table, H_cov = 3.0 cm -> 0.30):
+#   H_plus (0.05 / 0.5 cm, momentary transfer only) < H_cov (0.30 / 3.0 cm)
+#   < O (0.64 / 6.4 cm) < N (0.69 / 6.9 cm) < C (0.74 / 7.4 cm)
+#   < Ca2+ (0.97 / 9.7 cm) < Na+ (0.99 / 9.9 cm)
 ATOM_RADII_ANG = {
-    "H_plus": 0.30,
-    "H": 0.36,
-    "H_cov": 0.36,
-    "O": 0.66,
-    "N": 0.71,
-    "C": 0.76,
-    "Ca": 1.00,
-    "Na": 1.02,
+    "H_plus": 0.05,
+    "H": 0.30,
+    "H_cov": 0.30,
+    "O": 0.64,
+    "N": 0.69,
+    "C": 0.74,
+    "Ca": 0.97,
+    "Na": 0.99,
     "S": 1.05,
     "Br": 1.14,
 }
@@ -517,3 +519,189 @@ def add_erlenmeyer_liquid(
     if parent is not None:
         obj.parent = parent
     return obj
+
+
+# ---------------------------------------------------------------------------
+# 3D Ion Square Brackets [ ... ] & Charge Badges (+, -, 2+, 2-)
+# Lightweight pure-bmesh meshes that export cleanly to both GLB & iOS USDZ!
+# ---------------------------------------------------------------------------
+def _bm_add_box(bm, cx: float, cy: float, cz: float, sx: float, sy: float, sz: float):
+    """Append an axis-aligned rectangular prism into an existing bmesh."""
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    verts = [
+        bm.verts.new((cx - hx, cy - hy, cz - hz)),
+        bm.verts.new((cx + hx, cy - hy, cz - hz)),
+        bm.verts.new((cx + hx, cy + hy, cz - hz)),
+        bm.verts.new((cx - hx, cy + hy, cz - hz)),
+        bm.verts.new((cx - hx, cy - hy, cz + hz)),
+        bm.verts.new((cx + hx, cy - hy, cz + hz)),
+        bm.verts.new((cx + hx, cy + hy, cz + hz)),
+        bm.verts.new((cx - hx, cy + hy, cz + hz)),
+    ]
+    faces = [
+        (0, 3, 2, 1),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (2, 3, 7, 6),
+        (0, 4, 7, 3),
+        (1, 2, 6, 5),
+    ]
+    for f_idx in faces:
+        bm.faces.new(tuple(verts[i] for i in f_idx))
+
+
+def _build_glyph_strokes(charge_str: str, r: float):
+    """Return list of (cx, cz, sx, sz) stroke rectangles in badge-local XZ plane for '+', '-', '2+', '2-'."""
+    t = r * 0.24
+    if charge_str == "+":
+        L = r * 1.12
+        return [
+            (0.0, 0.0, L, t),
+            (0.0, 0.0, t, L),
+        ]
+    if charge_str in ("-", "−"):
+        L = r * 1.12
+        return [(0.0, 0.0, L, t)]
+    # Two-character badges: '2+' or '2-'
+    tw = r * 0.16
+    # Digit '2' centered at x = -0.34*r, height = 0.88*r, width = 0.50*r
+    x2 = -0.34 * r
+    w2 = 0.50 * r
+    h2 = 0.88 * r
+    half_h = h2 * 0.5
+    half_w = w2 * 0.5
+    strokes = [
+        (x2, half_h - tw * 0.5, w2, tw),                        # top bar
+        (x2 + half_w - tw * 0.5, half_h * 0.5, tw, half_h),     # upper-right vertical
+        (x2, 0.0, w2, tw),                                      # middle bar
+        (x2 - half_w + tw * 0.5, -half_h * 0.5, tw, half_h),    # lower-left vertical
+        (x2, -half_h + tw * 0.5, w2, tw),                       # bottom bar
+    ]
+    xs = 0.36 * r
+    ls = 0.54 * r
+    strokes.append((xs, 0.0, ls, tw))
+    if "+" in charge_str:
+        strokes.append((xs, 0.0, tw, ls))
+    return strokes
+
+
+def add_charge_badge_3d(
+    bpy_mod,
+    prefix: str,
+    loc: tuple[float, float, float],
+    radius: float,
+    charge_str: str,
+    bg_mat,
+    fg_mat,
+    parent=None,
+):
+    """Create a dark circular 3D charge badge with double-sided crisp white glyph ('+', '-', '2+', '2-')."""
+    import bmesh
+
+    bpy = bpy_mod
+    depth = max(radius * 0.34, 0.0004)
+    badge_root = bpy.data.objects.new(f"{prefix}_ChargeBadge", None)
+    bpy.context.scene.collection.objects.link(badge_root)
+    badge_root.location = loc
+    if parent is not None:
+        badge_root.parent = parent
+
+    # Circular disc facing -Y / +Y (upright in XZ plane)
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=16,
+        radius=radius,
+        depth=depth,
+        location=(0.0, 0.0, 0.0),
+        rotation=(math.pi * 0.5, 0.0, 0.0),
+    )
+    disc = bpy.context.active_object
+    disc.name = f"{prefix}_BadgeDisc"
+    _smooth(disc)
+    disc.data.materials.append(bg_mat)
+    disc.parent = badge_root
+
+    # Single merged bmesh glyph protruding cleanly on BOTH front (-Y) and back (+Y)
+    glyph_mesh = bpy.data.meshes.new(f"{prefix}_GlyphMesh")
+    bm = bmesh.new()
+    glyph_y = depth * 1.24
+    for cx, cz, sx, sz in _build_glyph_strokes(charge_str, radius):
+        _bm_add_box(bm, cx, 0.0, cz, sx, glyph_y, sz)
+    bm.normal_update()
+    bm.to_mesh(glyph_mesh)
+    bm.free()
+
+    glyph_obj = bpy.data.objects.new(f"{prefix}_BadgeGlyph", glyph_mesh)
+    bpy.context.scene.collection.objects.link(glyph_obj)
+    glyph_obj.data.materials.append(fg_mat)
+    glyph_obj.parent = badge_root
+    return badge_root
+
+
+def add_ion_bracket_3d(
+    bpy_mod,
+    prefix: str,
+    half_w: float,
+    half_h: float,
+    charge_str: str,
+    bracket_mat,
+    badge_bg_mat,
+    badge_fg_mat,
+    parent=None,
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    plane: str = "XZ",
+    badge_scale: float = 1.0,
+):
+    """Create 3D square brackets [ ... ] + single top-right charge badge around a polyatomic ion."""
+    import bmesh
+
+    bpy = bpy_mod
+    cx0, cy0, cz0 = center
+    grp = bpy.data.objects.new(f"{prefix}_BracketGrp", None)
+    bpy.context.scene.collection.objects.link(grp)
+    grp.location = (cx0, cy0, cz0)
+    if plane == "XY":
+        grp.rotation_euler = (-math.pi * 0.5, 0.0, 0.0)
+    if parent is not None:
+        grp.parent = parent
+
+    t = max(min(half_w, half_h) * 0.085, 0.00075)
+    cap = max(half_w * 0.24, t * 2.4)
+    mesh = bpy.data.meshes.new(f"{prefix}_BracketMesh")
+    bm = bmesh.new()
+    # Left bracket '['
+    _bm_add_box(bm, -half_w, 0.0, 0.0, t, t, half_h * 2.0)
+    _bm_add_box(bm, -half_w + cap * 0.5 - t * 0.5, 0.0, half_h - t * 0.5, cap, t, t)
+    _bm_add_box(bm, -half_w + cap * 0.5 - t * 0.5, 0.0, -half_h + t * 0.5, cap, t, t)
+    # Right bracket ']'
+    _bm_add_box(bm, half_w, 0.0, 0.0, t, t, half_h * 2.0)
+    _bm_add_box(bm, half_w - cap * 0.5 + t * 0.5, 0.0, half_h - t * 0.5, cap, t, t)
+    _bm_add_box(bm, half_w - cap * 0.5 + t * 0.5, 0.0, -half_h + t * 0.5, cap, t, t)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    b_obj = bpy.data.objects.new(f"{prefix}_Brackets", mesh)
+    bpy.context.scene.collection.objects.link(b_obj)
+    b_obj.data.materials.append(bracket_mat)
+    b_obj.parent = grp
+
+    badge_r = max(min(half_w, half_h) * 0.34, 0.0032) * badge_scale
+    badge_loc = (half_w + badge_r * 0.85, 0.0, half_h + badge_r * 0.15)
+    add_charge_badge_3d(bpy, f"{prefix}_Badge", badge_loc, badge_r, charge_str, badge_bg_mat, badge_fg_mat, parent=grp)
+    return grp
+
+
+def add_monoatomic_badge_3d(
+    bpy_mod,
+    prefix: str,
+    sphere_r: float,
+    charge_str: str,
+    badge_bg_mat,
+    badge_fg_mat,
+    parent=None,
+    badge_scale: float = 1.0,
+):
+    """Create a single top-right charge badge for monoatomic ions (Na+, Ca2+, momentary H+) without brackets."""
+    badge_r = max(sphere_r * 0.52, 0.0030) * badge_scale
+    loc = (sphere_r * 0.92 + badge_r * 0.35, -sphere_r * 0.25, sphere_r * 0.82 + badge_r * 0.15)
+    return add_charge_badge_3d(bpy_mod, prefix, loc, badge_r, charge_str, badge_bg_mat, badge_fg_mat, parent=parent)

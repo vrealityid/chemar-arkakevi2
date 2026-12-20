@@ -66,7 +66,11 @@ export function ChemistryARApp() {
     const params = new URLSearchParams(searchParams.toString());
     params.set("scene", nextScene);
     params.set("lang", nextLang);
-    router.replace(`/?${params.toString()}`, { scroll: false });
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `/?${params.toString()}`);
+    } else {
+      router.replace(`/?${params.toString()}`, { scroll: false });
+    }
   };
 
   const handleSelectModule = (id: ChemistryModule["id"]) => {

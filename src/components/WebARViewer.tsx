@@ -8,6 +8,7 @@ import {
   Minimize2,
   Pause,
   Play,
+  Power,
   RotateCcw,
   Smartphone,
   ZoomIn,
@@ -38,10 +39,12 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [ar1AcidMode, setAr1AcidMode] = useState<"hno3" | "ch3cooh" | "both">("hno3");
+  const [ar1SwitchOn, setAr1SwitchOn] = useState(false);
   const [ar2AcidMode, setAr2AcidMode] = useState<"hno3" | "ch3cooh">("hno3");
   const [ar3AcidMode, setAr3AcidMode] = useState<"hno3" | "ch3cooh" | "both">("both");
   const [ar4ViewMode, setAr4ViewMode] = useState<"titration" | "single">("titration");
   const [activeCameraPreset, setActiveCameraPreset] = useState<string>("full");
+  const [modelError, setModelError] = useState<string | null>(null);
   const [isIOS, setIsIOS] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(false);
   const pendingSeekRef = useRef<number | null>(null);
@@ -108,11 +111,13 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     setDuration(initialDuration);
     setIsPlaying(true);
     setAr1AcidMode("hno3");
+    setAr1SwitchOn(false);
     setAr2AcidMode("hno3");
     onAr2AcidChange?.("hno3");
     setAr3AcidMode("both");
     setAr4ViewMode("titration");
     setActiveCameraPreset("full");
+    setModelError(null);
     pendingSeekRef.current = null;
     const el = viewerRef.current;
     if (el) {
@@ -131,13 +136,14 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     if (el && mvReady) {
       el.timeScale = LOCKED_PLAYBACK_SPEED;
     }
-  }, [mvReady, ar1AcidMode, ar2AcidMode, ar3AcidMode, ar4ViewMode, moduleData.id]);
+  }, [mvReady, ar1AcidMode, ar1SwitchOn, ar2AcidMode, ar3AcidMode, ar4ViewMode, moduleData.id]);
 
-  // Restore animation timestamp after switching sub-models
+  // Restore animation timestamp & clear/report load errors after switching sub-models
   useEffect(() => {
     const el = viewerRef.current;
     if (!el || !mvReady) return;
     const handleLoad = () => {
+      setModelError(null);
       el.timeScale = LOCKED_PLAYBACK_SPEED;
       if (pendingSeekRef.current !== null) {
         const targetTime = pendingSeekRef.current;
@@ -150,9 +156,20 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         pendingSeekRef.current = null;
       }
     };
+    const handleError = () => {
+      setModelError(
+        lang === "id"
+          ? "Model 3D gagal dimuat dari server. Periksa koneksi jaringan atau konfigurasi hosting untuk folder /models/."
+          : "Failed to load the 3D model from the server. Check network or hosting configuration for /models/."
+      );
+    };
     el.addEventListener("load", handleLoad);
-    return () => el.removeEventListener("load", handleLoad);
-  }, [mvReady, ar1AcidMode, ar2AcidMode, ar3AcidMode, ar4ViewMode, moduleData.id]);
+    el.addEventListener("error", handleError);
+    return () => {
+      el.removeEventListener("load", handleLoad);
+      el.removeEventListener("error", handleError);
+    };
+  }, [mvReady, ar1AcidMode, ar1SwitchOn, ar2AcidMode, ar3AcidMode, ar4ViewMode, moduleData.id, lang]);
 
   // Poll model-viewer currentTime smoothly for scrubber & stage highlight
   useEffect(() => {
@@ -391,9 +408,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
 
   const activeGlbSrc = (() => {
     if (moduleData.id === "ar1") {
-      if (ar1AcidMode === "hno3") return "/models/ar1_hno3.glb";
-      if (ar1AcidMode === "ch3cooh") return "/models/ar1_ch3cooh.glb";
-      return moduleData.glbPath;
+      const suf = ar1SwitchOn ? "" : "_off";
+      if (ar1AcidMode === "hno3") return `/models/ar1_hno3${suf}.glb`;
+      if (ar1AcidMode === "ch3cooh") return `/models/ar1_ch3cooh${suf}.glb`;
+      return `/models/ar1_acid_dissociation${suf}.glb`;
     }
     if (moduleData.id === "ar2" && ar2AcidMode === "ch3cooh") {
       return "/models/ar2_ch3cooh.glb";
@@ -411,9 +429,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
 
   const activeUsdzSrc = (() => {
     if (moduleData.id === "ar1") {
-      if (ar1AcidMode === "hno3") return "/models/ar1_hno3.usdz";
-      if (ar1AcidMode === "ch3cooh") return "/models/ar1_ch3cooh.usdz";
-      return moduleData.usdzPath;
+      const suf = ar1SwitchOn ? "" : "_off";
+      if (ar1AcidMode === "hno3") return `/models/ar1_hno3${suf}.usdz`;
+      if (ar1AcidMode === "ch3cooh") return `/models/ar1_ch3cooh${suf}.usdz`;
+      return `/models/ar1_acid_dissociation${suf}.usdz`;
     }
     if (moduleData.id === "ar2" && ar2AcidMode === "ch3cooh") {
       return "/models/ar2_ch3cooh.usdz";
@@ -429,36 +448,31 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     return moduleData.usdzPath;
   })();
 
-  const formatTime = (sec: number) => {
-    const s = Math.max(0, Math.floor(sec));
-    const mins = Math.floor(s / 60);
-    const rem = s % 60;
-    return `${mins}:${rem.toString().padStart(2, "0")}`;
-  };
+  // (Timestamps and numeric seconds removed per client revision)
 
-  // Process stages adapting cleanly for AR 1 sub-modes (dedicated single vs comparison)
+  // Process stages adapting cleanly per sub-mode (ZERO numeric seconds displayed per client revision)
   const activeStages: ProcessStage[] = (() => {
     if (moduleData.id === "ar1" && ar1AcidMode === "hno3") {
       return [
         {
           id: "ar1-hno3-s1",
           timeSeconds: 0,
-          label: { id: "1. Masuk Air (0–5,5 dtk)", en: "1. Entering Water (0–5.5 s)" },
+          label: { id: "1. Tersebar Merata di Air", en: "1. Evenly Dispersed in Water" },
           description: {
-            id: "10 molekul HNO₃ masuk ke air dengan gerak acak; bohlam masih mati (0%).",
-            en: "10 HNO₃ molecules enter water with random motion; bulb stays off (0%).",
+            id: "Molekul HNO₃ dan H₂O tersebar merata dengan gerak acak di dalam gelas.",
+            en: "HNO₃ and H₂O molecules are evenly dispersed with random motion inside the beaker.",
           },
           cameraOrbit: "0deg 74deg 0.72m",
           cameraTarget: "0m 0.168m 0m",
-          cameraLabel: { id: "Zoom Masuk Air", en: "Zoom Entering" },
+          cameraLabel: { id: "Zoom Larutan", en: "Zoom Solution" },
         },
         {
           id: "ar1-hno3-s2",
-          timeSeconds: 5.5,
-          label: { id: "2. Ionisasi Sempurna (5,5–12 dtk)", en: "2. Complete Ionization (5.5–12 s)" },
+          timeSeconds: 4.5,
+          label: { id: "2. Transfer H⁺ → [H₃O]⁺ Sempurna", en: "2. Complete H⁺ → [H₃O]⁺ Transfer" },
           description: {
-            id: "Ke-10 molekul HNO₃ terionisasi bergantian menjadi 10 pasang H⁺ dan NO₃⁻ bebas.",
-            en: "All 10 HNO₃ molecules ionize in turn into 10 free H⁺ and NO₃⁻ ion pairs.",
+            id: "H₂O mendekat & menempel pada HNO₃ lalu melepas H membentuk 8 pasang [H₃O]⁺ dan [NO₃]⁻.",
+            en: "H₂O contacts HNO₃ before proton transfer, forming 8 complete [H₃O]⁺ and [NO₃]⁻ ion pairs.",
           },
           cameraOrbit: "-6deg 76deg 0.44m",
           cameraTarget: "0m 0.105m 0m",
@@ -467,10 +481,17 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar1-hno3-s3",
           timeSeconds: 13,
-          label: { id: "3. Migrasi & Bohlam 100% (12–24 dtk)", en: "3. Migration & 100% Bulb (12–24 s)" },
+          label: {
+            id: ar1SwitchOn ? "3. Saklar ON · Migrasi & Lampu Terang" : "3. Saklar OFF · Ion Acak & Lampu Mati",
+            en: ar1SwitchOn ? "3. Switch ON · Migration & Bright Bulb" : "3. Switch OFF · Random Ions & Bulb Off",
+          },
           description: {
-            id: "H⁺ menuju elektroda (−) dan NO₃⁻ menuju (+); 10 pasang ion menyalakan bohlam 100% terang.",
-            en: "H⁺ migrates to (−) and NO₃⁻ to (+); 10 free pairs light the bulb at 100% brightness.",
+            id: ar1SwitchOn
+              ? "[H₃O]⁺ menuju elektroda (−) dan [NO₃]⁻ menuju (+); lampu menyala 100% terang."
+              : "Saklar masih mati: ion tetap tersebar acak tanpa migrasi ke kutub dan lampu padam.",
+            en: ar1SwitchOn
+              ? "[H₃O]⁺ migrates to (−) and [NO₃]⁻ to (+); bulb glows at 100% brightness."
+              : "Switch is OFF: ions remain randomly dispersed without electrode migration and bulb stays off.",
           },
           cameraOrbit: "0deg 74deg 0.70m",
           cameraTarget: "0m 0.168m 0m",
@@ -483,22 +504,22 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar1-ch-s1",
           timeSeconds: 0,
-          label: { id: "1. Masuk Air (0–5,5 dtk)", en: "1. Entering Water (0–5.5 s)" },
+          label: { id: "1. Tersebar Merata di Air", en: "1. Evenly Dispersed in Water" },
           description: {
-            id: "10 molekul CH₃COOH masuk ke air dengan gerak acak; bohlam masih mati (0%).",
-            en: "10 CH₃COOH molecules enter water with random motion; bulb stays off (0%).",
+            id: "Molekul CH₃COOH dan H₂O tersebar merata dengan gerak acak di dalam gelas.",
+            en: "CH₃COOH and H₂O molecules are evenly dispersed with random motion inside the beaker.",
           },
           cameraOrbit: "0deg 74deg 0.72m",
           cameraTarget: "0m 0.168m 0m",
-          cameraLabel: { id: "Zoom Masuk Air", en: "Zoom Entering" },
+          cameraLabel: { id: "Zoom Larutan", en: "Zoom Solution" },
         },
         {
           id: "ar1-ch-s2",
-          timeSeconds: 5.5,
-          label: { id: "2. Ionisasi Sebagian (5,5–12 dtk)", en: "2. Partial Ionization (5.5–12 s)" },
+          timeSeconds: 4.5,
+          label: { id: "2. Ionisasi Sebagian (⇌)", en: "2. Partial Ionization (⇌)" },
           description: {
-            id: "Pada laju animasi yang sama (0,5x standar), hanya 2 dari 10 molekul yang terionisasi; 8 lainnya tetap utuh.",
-            en: "At the same animation pace (0.5x standard), only 2 out of 10 molecules ionize; 8 remain intact.",
+            id: "Mayoritas molekul CH₃COOH tetap utuh; hanya sedikit yang mentransfer H⁺ ke H₂O menjadi [H₃O]⁺ + [CH₃COO]⁻.",
+            en: "Most CH₃COOH molecules stay intact; only a small pair transfers H⁺ to H₂O forming [H₃O]⁺ + [CH₃COO]⁻.",
           },
           cameraOrbit: "6deg 76deg 0.44m",
           cameraTarget: "0m 0.105m 0m",
@@ -507,10 +528,17 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar1-ch-s3",
           timeSeconds: 12,
-          label: { id: "3. Kesetimbangan Dinamis ⇌ (12–24 dtk)", en: "3. Dynamic Equilibrium ⇌ (12–24 s)" },
+          label: {
+            id: ar1SwitchOn ? "3. Saklar ON · Kesetimbangan & Lampu Redup" : "3. Saklar OFF · Kesetimbangan Acak",
+            en: ar1SwitchOn ? "3. Switch ON · Equilibrium & Dim Bulb" : "3. Switch OFF · Random Equilibrium",
+          },
           description: {
-            id: "Ion sedikit (2/10, fluktuasi 1–3 dalam kesetimbangan ⇌) menghasilkan arus lemah → bohlam menyala redup (~20%).",
-            en: "Few ions (2/10, fluctuating 1–3 in ⇌ equilibrium) carry weak current → bulb glows dimly (~20%).",
+            id: ar1SwitchOn
+              ? "Jumlah ion sedikit dalam kesetimbangan bolak-balik (⇌) menghasilkan arus lemah → bohlam menyala redup."
+              : "Saklar masih mati: kesetimbangan transfer H⁺ tetap berlangsung acak dan lampu tetap padam.",
+            en: ar1SwitchOn
+              ? "Few ions in reversible equilibrium (⇌) conduct weak current → bulb glows dimly."
+              : "Switch is OFF: reversible H⁺ transfer continues randomly and bulb stays off.",
           },
           cameraOrbit: "0deg 74deg 0.70m",
           cameraTarget: "0m 0.168m 0m",
@@ -523,28 +551,28 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar2-ch-s1",
           timeSeconds: 0.5,
-          label: { id: "1. Reaktan Mendekat (0–6 dtk)", en: "1. Reactants Approach (0–6 s)" },
+          label: { id: "1. H₂O Mendekati CH₃COOH", en: "1. H₂O Approaches CH₃COOH" },
           description: {
-            id: "CH₃COOH (geometri RDKit) mendekati H₂O (104,5°).",
-            en: "CH₃COOH (RDKit geometry) approaches bent H₂O (104.5°).",
+            id: "H₂O dari kanan mendekati CH₃COOH sementara H tetap berada di ikatan O–H asam.",
+            en: "Right-side H₂O approaches CH₃COOH while H remains bonded to the acid.",
           },
         },
         {
           id: "ar2-ch-s2",
-          timeSeconds: 12.0,
-          label: { id: "2. Transfer Maju → (6–17 dtk)", en: "2. Forward Transfer → (6–17 s)" },
+          timeSeconds: 10.5,
+          label: { id: "2. Menempel & Transfer Maju →", en: "2. Contact & Forward Transfer →" },
           description: {
-            id: "Proton H⁺ berpindah ke H₂O membentuk pasangan konjugat CH₃COO⁻ + H₃O⁺ sementara.",
-            en: "Proton H⁺ transfers to H₂O forming conjugate pair CH₃COO⁻ + H₃O⁺ transiently.",
+            id: "O milik H₂O menempel dulu ke H, lalu lepas membentuk [CH₃COO]⁻ dan [H₃O]⁺ berkurung siku.",
+            en: "Water's O contacts H first, then releases to form bracketed [CH₃COO]⁻ and [H₃O]⁺.",
           },
         },
         {
           id: "ar2-ch-s3",
-          timeSeconds: 19.5,
-          label: { id: "3. Reaksi Balik ← (⇌ 17–24 dtk)", en: "3. Reverse Transfer ← (⇌ 17–24 s)" },
+          timeSeconds: 19.0,
+          label: { id: "3. Menempel & Reaksi Balik ← (⇌)", en: "3. Contact & Reverse Transfer ← (⇌)" },
           description: {
-            id: "Menunjukkan sifat asam lemah (⇌): H₃O⁺ mendonorkan kembali H⁺ ke CH₃COO⁻ membentuk ulang CH₃COOH + H₂O!",
-            en: "Demonstrates weak-acid reversibility (⇌): H₃O⁺ donates H⁺ back to CH₃COO⁻, reforming intact CH₃COOH + H₂O!",
+            id: "[H₃O]⁺ kembali menempel pada [CH₃COO]⁻ lalu melepas H membentuk ulang CH₃COOH + H₂O netral.",
+            en: "[H₃O]⁺ re-contacts [CH₃COO]⁻ and transfers H back to reform neutral CH₃COOH + H₂O.",
           },
         },
       ];
@@ -554,10 +582,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar3-hno3-s1",
           timeSeconds: 0,
-          label: { id: "1. Gelembung CO₂ Makro (0–8 dtk)", en: "1. Macro CO₂ Bubbles (0–8 s)" },
+          label: { id: "1. Gelembung CO₂ Makro", en: "1. Macro CO₂ Bubbles" },
           description: {
-            id: "0–8 dtk: CaCO₃ + HNO₃ 0,1 M menghasilkan gelembung gas CO₂ sangat cepat dan melimpah.",
-            en: "0–8 s: CaCO₃ + 0.1 M HNO₃ produces rapid, abundant CO₂ gas bubbles.",
+            id: "CaCO₃ + HNO₃ 0,1 M menghasilkan gelembung gas CO₂ sangat cepat dan melimpah.",
+            en: "CaCO₃ + 0.1 M HNO₃ produces rapid, abundant CO₂ gas bubbles.",
           },
           cameraOrbit: "0deg 74deg 0.44m",
           cameraTarget: "0m 0.095m 0m",
@@ -565,23 +593,23 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         },
         {
           id: "ar3-hno3-s2",
-          timeSeconds: 9.8,
-          label: { id: "2. Intermediat H₂CO₃ & Pengikisan (8–19 dtk)", en: "2. H₂CO₃ Intermediate & Erosion (8–19 s)" },
+          timeSeconds: 10.0,
+          label: { id: "2. [HCO₃]⁻ → H₂CO₃ & Hidrasi Ca²⁺", en: "2. [HCO₃]⁻ → H₂CO₃ & Ca²⁺ Hydration" },
           description: {
-            id: "2 H⁺ menempel ke permukaan CO₃²⁻ membentuk intermediat H₂CO₃ sementara Ca²⁺ lepas (4 gelombang cepat mengikis habis 4/4 kristal!).",
-            en: "2 H⁺ attach to surface CO₃²⁻ forming unstable H₂CO₃ while Ca²⁺ detaches (4 rapid waves erode all 4/4 crystal units!).",
+            id: "2 [H₃O]⁺ menyerang O pada [CO₃]²⁻ via [HCO₃]⁻ → H₂CO₃; H₂O (sisi O) mengelilingi dan membawa Ca²⁺ lepas.",
+            en: "Two [H₃O]⁺ attack [CO₃]²⁻ oxygens via [HCO₃]⁻ → H₂CO₃; H₂O (O-side) surrounds and carries Ca²⁺ away.",
           },
           cameraOrbit: "0deg 72deg 0.36m",
           cameraTarget: "0m 0.068m 0m",
-          cameraLabel: { id: "Zoom Intermediat H₂CO₃", en: "Zoom H₂CO₃ Intermediate" },
+          cameraLabel: { id: "Zoom Reaksi Permukaan", en: "Zoom Surface Reaction" },
         },
         {
           id: "ar3-hno3-s3",
           timeSeconds: 19.5,
-          label: { id: "3. Habis Terkikis → 4 CO₂↑ & 4 Ca²⁺ (19–24 dtk)", en: "3. Fully Eroded → 4 CO₂↑ & 4 Ca²⁺ (19–24 s)" },
+          label: { id: "3. Habis Terkikis → 4 CO₂↑ & Ca²⁺ Terhidrasi", en: "3. Fully Eroded → 4 CO₂↑ & Hydrated Ca²⁺" },
           description: {
-            id: "Keempat unit kristal CaCO₃ telah terurai menjadi 4 H₂O(l) dan 4 gas CO₂(g)↑ linear; 4 Ca²⁺ & 8 NO₃⁻ bebas bergerak di larutan.",
-            en: "All 4 CaCO₃ crystal units have decomposed into 4 H₂O(l) and 4 rising linear CO₂(g)↑; 4 Ca²⁺ & 8 NO₃⁻ move freely in solution.",
+            id: "Keempat unit kristal terurai menjadi H₂O(l) dan 4 gas CO₂(g)↑; 4 Ca²⁺ terhidrasi & 8 [NO₃]⁻ bebas di larutan.",
+            en: "All 4 crystal units decompose into H₂O(l) and 4 rising CO₂(g)↑; 4 hydrated Ca²⁺ & 8 [NO₃]⁻ move freely.",
           },
           cameraOrbit: "0deg 74deg 0.44m",
           cameraTarget: "0m 0.105m 0m",
@@ -594,10 +622,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar3-ch-s1",
           timeSeconds: 0,
-          label: { id: "1. Gelembung CO₂ Makro (0–8 dtk)", en: "1. Macro CO₂ Bubbles (0–8 s)" },
+          label: { id: "1. Gelembung CO₂ Makro", en: "1. Macro CO₂ Bubbles" },
           description: {
-            id: "0–8 dtk: CaCO₃ + CH₃COOH 0,1 M menghasilkan gelembung gas CO₂ lebih sedikit dan lambat.",
-            en: "0–8 s: CaCO₃ + 0.1 M CH₃COOH produces fewer, slower CO₂ gas bubbles.",
+            id: "CaCO₃ + CH₃COOH 0,1 M menghasilkan gelembung gas CO₂ lebih sedikit dan lambat.",
+            en: "CaCO₃ + 0.1 M CH₃COOH produces fewer, slower CO₂ gas bubbles.",
           },
           cameraOrbit: "0deg 74deg 0.44m",
           cameraTarget: "0m 0.095m 0m",
@@ -605,23 +633,23 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         },
         {
           id: "ar3-ch-s2",
-          timeSeconds: 16.0,
-          label: { id: "2. Intermediat H₂CO₃ Lambat (8–17,2 dtk)", en: "2. Slow H₂CO₃ Intermediate (8–17.2 s)" },
+          timeSeconds: 15.0,
+          label: { id: "2. Protonasi Lambat & 4 CH₃COOH Utuh", en: "2. Slow Protonation & 4 Intact CH₃COOH" },
           description: {
-            id: "6 molekul CH₃COOH tetap utuh; 2 H⁺ lambat membentuk 1 intermediat H₂CO₃ sambil 1 Ca²⁺ lepas, sementara 3/4 (75%) kristal tetap utuh.",
-            en: "6 CH₃COOH molecules stay intact; 2 H⁺ slowly form 1 H₂CO₃ intermediate as 1 Ca²⁺ detaches, while 3/4 (75%) of the crystal remains solid.",
+            id: "4 molekul CH₃COOH tetap utuh; 2 [H₃O]⁺ bereaksi lambat via [HCO₃]⁻ → H₂CO₃ sementara 3/4 kristal masih utuh.",
+            en: "4 CH₃COOH molecules stay intact; 2 [H₃O]⁺ react slowly via [HCO₃]⁻ → H₂CO₃ while 3/4 of the crystal remains solid.",
           },
           cameraOrbit: "0deg 72deg 0.36m",
           cameraTarget: "0m 0.068m 0m",
-          cameraLabel: { id: "Zoom Intermediat H₂CO₃", en: "Zoom H₂CO₃ Intermediate" },
+          cameraLabel: { id: "Zoom Reaksi Permukaan", en: "Zoom Surface Reaction" },
         },
         {
           id: "ar3-ch-s3",
           timeSeconds: 18.5,
-          label: { id: "3. Baru 1 CO₂↑ & 3/4 Kristal Utuh (17–24 dtk)", en: "3. Only 1 CO₂↑ & 3/4 Crystal Intact (17–24 s)" },
+          label: { id: "3. Baru 1 CO₂↑ & 3/4 Kristal Utuh", en: "3. Only 1 CO₂↑ & 3/4 Crystal Intact" },
           description: {
-            id: "H₂CO₃ terbelah menjadi 1 H₂O(l) dan 1 gas CO₂(g) naik; 1 Ca²⁺ & 2 CH₃COO⁻ larut bebas (laju jauh lebih lambat dibanding HNO₃).",
-            en: "H₂CO₃ splits into 1 H₂O(l) and 1 rising CO₂(g); 1 Ca²⁺ & 2 CH₃COO⁻ move freely (much slower rate than HNO₃).",
+            id: "H₂CO₃ terurai menjadi 1 H₂O dan 1 gas CO₂↑; 1 Ca²⁺ terhidrasi & 2 [CH₃COO]⁻ larut bebas.",
+            en: "H₂CO₃ splits into 1 H₂O and 1 rising CO₂↑; 1 hydrated Ca²⁺ & 2 [CH₃COO]⁻ move freely.",
           },
           cameraOrbit: "0deg 74deg 0.44m",
           cameraTarget: "0m 0.105m 0m",
@@ -634,10 +662,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar4-single-s1",
           timeSeconds: 0,
-          label: { id: "1. Pendekatan Reaktan (0–5,5 dtk)", en: "1. Reactants Approach (0–5.5 s)" },
+          label: { id: "1. Pasangan Asal & Pendekatan", en: "1. Origin Pairs & Approach" },
           description: {
-            id: "Atas: 1 H₃O⁺ mendekati 1 OH⁻. Bawah: 1 Na⁺ (ungu CPK) & 1 NO₃⁻ mendekat sebagai ion spektator.",
-            en: "Top: 1 H₃O⁺ approaches 1 OH⁻. Bottom: 1 Na⁺ (CPK violet) & 1 NO₃⁻ approach as spectator ions.",
+            id: "Kiri (HNO₃): [H₃O]⁺ atas & [NO₃]⁻ bawah. Kanan (NaOH): [OH]⁻ atas & Na⁺ bawah. Pasangan atas mulai mendekat.",
+            en: "Left (HNO₃): [H₃O]⁺ top & [NO₃]⁻ bottom. Right (NaOH): [OH]⁻ top & Na⁺ bottom. Top pair approaches.",
           },
           cameraOrbit: "0deg 74deg 0.42m",
           cameraTarget: "0m 0.095m 0m",
@@ -646,22 +674,22 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         {
           id: "ar4-single-s2",
           timeSeconds: 7.5,
-          label: { id: "2. Transfer Proton H⁺ (5,5–11,2 dtk)", en: "2. H⁺ Proton Transfer (5.5–11.2 s)" },
+          label: { id: "2. O pada [OH]⁻ Menempel H milik [H₃O]⁺", en: "2. [OH]⁻ Oxygen Contacts [H₃O]⁺ Hydrogen" },
           description: {
-            id: "Proton H⁺ (oranye, lebih kecil dari H netral) berpindah dari H₃O⁺ menuju oksigen OH⁻.",
-            en: "The orange H⁺ proton (smaller than neutral H) transfers from H₃O⁺ to OH⁻'s oxygen.",
+            id: "Atom O dari [OH]⁻ menempel langsung pada H putih milik [H₃O]⁺ sebelum proton berpindah.",
+            en: "Oxygen of [OH]⁻ directly contacts a white H of [H₃O]⁺ before proton transfer completes.",
           },
           cameraOrbit: "0deg 74deg 0.34m",
-          cameraTarget: "0m 0.125m 0m",
-          cameraLabel: { id: "Zoom Transfer H⁺", en: "Zoom H⁺ Transfer" },
+          cameraTarget: "0m 0.130m 0m",
+          cameraLabel: { id: "Zoom Kontak O–H", en: "Zoom O–H Contact" },
         },
         {
           id: "ar4-single-s3",
-          timeSeconds: 13.0,
-          label: { id: "3. 2 H₂O & Spektator Bebas (11,2–21 dtk)", en: "3. 2 H₂O & Free Spectators (11.2–21 s)" },
+          timeSeconds: 12.5,
+          label: { id: "3. 2 H₂O Netral & Ion Penonton Bebas", en: "3. 2 Neutral H₂O & Free Spectators" },
           description: {
-            id: "Terbentuk 2 molekul H₂O terpisah (104,5°). Di bawah, Na⁺ & NO₃⁻ berpisah kembali tanpa membentuk ikatan kovalen.",
-            en: "Two separate H₂O molecules (104.5°) form. Below, Na⁺ & NO₃⁻ separate again without forming any bond.",
+            id: "Langsung terbentuk 2 molekul H₂O netral. Di bawah, [NO₃]⁻ & Na⁺ tetap bergerak bebas tanpa berikatan.",
+            en: "Two neutral H₂O molecules form immediately. Below, [NO₃]⁻ & Na⁺ move freely without bonding.",
           },
           cameraOrbit: "0deg 74deg 0.42m",
           cameraTarget: "0m 0.095m 0m",
@@ -677,39 +705,33 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     return currentTime >= st.timeSeconds ? idx : acc;
   }, 0);
 
-  // Live ion-pair counter & bulb intensity for AR 1 (web-only HUD & billboards)
-  // UNIFIED FORMULA (identical to blender/generate_chemistry_ar.py):
-  //   intensity = freeIonPairs / 10
-  //   3D glow/halo scale = max(0.001, intensity)
-  //   UI bulb percentage = Math.round(intensity * 100)
+  // Live ion-pair counter & bulb intensity for AR 1 (8 molecules per beaker + Switch OFF/ON!)
   const ar1Metrics = (() => {
     if (moduleData.id !== "ar1") return null;
     const t = currentTime;
 
     if (ar1AcidMode === "hno3") {
-      const strongIonTimes = [88, 99, 110, 121, 132, 143, 154, 165, 176, 187].map((f) => f / SIM_FPS);
+      const strongIonTimes = Array.from({ length: 8 }, (_, i) => (52 + i * 12) / SIM_FPS);
       const strongPairs = strongIonTimes.filter((st) => t >= st).length;
       return {
         mode: "hno3" as const,
+        total: 8,
         strongPairs,
         weakPairs: 0,
-        strongBulbPct: Math.round((strongPairs / 10) * 100),
+        strongBulbPct: ar1SwitchOn ? Math.round((strongPairs / 8) * 100) : 0,
         weakBulbPct: 0,
         inEquilibrium: false,
       };
     }
 
     if (ar1AcidMode === "ch3cooh") {
-      // Shared ionization cadence with HNO3: 88, 99 frames (5.5s, 6.1875s @ 16fps = 0.5x standard pace)
       const weakEvents: [number, number][] = [
-        [88 / SIM_FPS, 1],
-        [99 / SIM_FPS, 2],
-        [192 / SIM_FPS, 3],
-        [220 / SIM_FPS, 2],
-        [258 / SIM_FPS, 3],
-        [288 / SIM_FPS, 2],
-        [318 / SIM_FPS, 1],
-        [332 / SIM_FPS, 2],
+        [56 / SIM_FPS, 1],
+        [68 / SIM_FPS, 2],
+        [176 / SIM_FPS, 1],
+        [224 / SIM_FPS, 2],
+        [288 / SIM_FPS, 1],
+        [324 / SIM_FPS, 2],
       ];
       let weakPairs = 0;
       for (const [et, count] of weakEvents) {
@@ -717,25 +739,23 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
       }
       return {
         mode: "ch3cooh" as const,
+        total: 8,
         strongPairs: 0,
         weakPairs,
         strongBulbPct: 0,
-        weakBulbPct: Math.round((weakPairs / 10) * 100),
-        inEquilibrium: t >= 12.0,
+        weakBulbPct: ar1SwitchOn ? Math.round((weakPairs / 8) * 100) : 0,
+        inEquilibrium: t >= 10.5,
       };
     }
 
-    // Sequential Classic AR1 comparison (42s @ 16fps): HNO3 (0-21s), CH3COOH (21-42s)
-    const strongIonTimes = [120, 131, 142, 153, 164, 175, 186, 197, 208, 219].map((f) => f / SIM_FPS);
+    const strongIonTimes = Array.from({ length: 8 }, (_, i) => (80 + i * 12) / SIM_FPS);
     const weakEvents: [number, number][] = [
-      [456 / SIM_FPS, 1],
-      [467 / SIM_FPS, 2],
-      [552 / SIM_FPS, 3],
-      [576 / SIM_FPS, 2],
-      [608 / SIM_FPS, 3],
-      [630 / SIM_FPS, 2],
-      [650 / SIM_FPS, 1],
-      [658 / SIM_FPS, 2],
+      [392 / SIM_FPS, 1],
+      [404 / SIM_FPS, 2],
+      [496 / SIM_FPS, 1],
+      [540 / SIM_FPS, 2],
+      [596 / SIM_FPS, 1],
+      [632 / SIM_FPS, 2],
     ];
     const strongPairs = strongIonTimes.filter((st) => t >= st).length;
     let weakPairs = 0;
@@ -744,22 +764,23 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     }
     return {
       mode: "both" as const,
+      total: 8,
       strongPairs,
       weakPairs,
-      strongBulbPct: Math.round((strongPairs / 10) * 100),
-      weakBulbPct: Math.round((weakPairs / 10) * 100),
-      inEquilibrium: t >= 33,
+      strongBulbPct: ar1SwitchOn ? Math.round((strongPairs / 8) * 100) : 0,
+      weakBulbPct: ar1SwitchOn ? Math.round((weakPairs / 8) * 100) : 0,
+      inEquilibrium: t >= 30,
     };
   })();
 
-  // Live kinetics counter for AR 3 (4 rapid waves in HNO3 vs 1 slow wave in CH3COOH @ 16fps)
+  // Live kinetics counter for AR 3 (4 waves in HNO3 vs 1 slow wave in CH3COOH @ 16fps)
   const ar3Metrics = (() => {
     if (moduleData.id !== "ar3") return null;
     const t = currentTime;
-    const strongProtTimes = [152, 194, 240, 288].map((f) => f / SIM_FPS);
-    const strongCo2Times = [168, 210, 256, 304].map((f) => f / SIM_FPS);
+    const strongProtTimes = [160, 198, 244, 290].map((f) => f / SIM_FPS);
+    const strongCo2Times = [174, 214, 260, 306].map((f) => f / SIM_FPS);
     const weakProtTime = 248 / SIM_FPS;
-    const weakCo2Time = 276 / SIM_FPS;
+    const weakCo2Time = 278 / SIM_FPS;
 
     const strongEroded = strongProtTimes.filter((pt) => t >= pt).length;
     const strongCo2 = strongCo2Times.filter((ct) => t >= ct).length;
@@ -981,7 +1002,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   data-normal="0 0 1"
                   style={{
                     display:
-                      ar1AcidMode !== "both" && currentTime < 5.5
+                      ar1AcidMode !== "both" && currentTime < 3.2
                         ? "inline-block"
                         : "none",
                   }}
@@ -992,8 +1013,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   }`}
                 >
                   {ar1AcidMode === "hno3"
-                    ? lang === "id" ? "10 molekul HNO₃" : "10 HNO₃ molecules"
-                    : lang === "id" ? "10 molekul CH₃COOH" : "10 CH₃COOH molecules"}
+                    ? lang === "id" ? "HNO₃ + H₂O" : "HNO₃ + H₂O"
+                    : lang === "id" ? "CH₃COOH + H₂O" : "CH₃COOH + H₂O"}
                 </div>
                 <div
                   key="hotspot-s1-anion"
@@ -1002,7 +1023,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   data-normal="0 0 1"
                   style={{
                     display:
-                      ar1AcidMode !== "both" && currentTime >= 5.5
+                      ar1AcidMode !== "both" && currentTime >= 3.2
                         ? "inline-block"
                         : "none",
                   }}
@@ -1012,7 +1033,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                       : "border-slate-300 text-slate-800"
                   }`}
                 >
-                  {ar1AcidMode === "hno3" ? "NO₃⁻" : "CH₃COO⁻"}
+                  {ar1AcidMode === "hno3" ? "[NO₃]⁻" : "[CH₃COO]⁻"}
                 </div>
                 <div
                   key="hotspot-s1-cation"
@@ -1021,13 +1042,13 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   data-normal="0 0 1"
                   style={{
                     display:
-                      ar1AcidMode !== "both" && currentTime >= 5.5
+                      ar1AcidMode !== "both" && currentTime >= 3.2
                         ? "inline-block"
                         : "none",
                   }}
-                  className="pointer-events-none rounded-full border border-orange-300 bg-orange-50/95 px-2 py-0.5 text-[10px] font-bold text-orange-700 shadow-sm"
+                  className="pointer-events-none rounded-full border border-slate-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-slate-800 shadow-sm"
                 >
-                  H⁺ (H₃O⁺)
+                  [H₃O]⁺
                 </div>
 
                 {/* Comparison 2-beaker billboards (both mode) */}
@@ -1074,60 +1095,60 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   slot="hotspot-mol-left"
                   data-position="-0.155 0.115 0.098"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime < 7.5 ? "inline-block" : "none" }}
+                  style={{ display: ar1AcidMode === "both" && currentTime < 5.0 ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-rose-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-rose-800 shadow-sm"
                 >
-                  {lang === "id" ? "10 molekul HNO₃" : "10 HNO₃ molecules"}
+                  HNO₃ + H₂O
                 </div>
                 <div
                   key="hotspot-mol-right"
                   slot="hotspot-mol-right"
                   data-position="0.155 0.115 0.098"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime < 28.5 ? "inline-block" : "none" }}
+                  style={{ display: ar1AcidMode === "both" && currentTime < 24.5 ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-emerald-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-emerald-800 shadow-sm"
                 >
-                  {lang === "id" ? "10 molekul CH₃COOH" : "10 CH₃COOH molecules"}
+                  CH₃COOH + H₂O
                 </div>
                 <div
                   key="hotspot-charge-no3"
                   slot="hotspot-charge-no3"
                   data-position="-0.205 0.090 0.04"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime >= 7.5 ? "inline-block" : "none" }}
+                  style={{ display: ar1AcidMode === "both" && currentTime >= 5.0 ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-blue-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-blue-800 shadow-sm"
                 >
-                  NO₃⁻
+                  [NO₃]⁻
                 </div>
                 <div
                   key="hotspot-charge-hl"
                   slot="hotspot-charge-hl"
                   data-position="-0.105 0.100 0.04"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime >= 7.5 ? "inline-block" : "none" }}
-                  className="pointer-events-none rounded-full border border-orange-300 bg-orange-50/95 px-2 py-0.5 text-[10px] font-bold text-orange-700 shadow-sm"
+                  style={{ display: ar1AcidMode === "both" && currentTime >= 5.0 ? "inline-block" : "none" }}
+                  className="pointer-events-none rounded-full border border-slate-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-slate-800 shadow-sm"
                 >
-                  H⁺ (H₃O⁺)
+                  [H₃O]⁺
                 </div>
                 <div
                   key="hotspot-charge-ac"
                   slot="hotspot-charge-ac"
                   data-position="0.105 0.090 0.04"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime >= 28.5 ? "inline-block" : "none" }}
+                  style={{ display: ar1AcidMode === "both" && currentTime >= 24.5 ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-slate-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-slate-800 shadow-sm"
                 >
-                  CH₃COO⁻
+                  [CH₃COO]⁻
                 </div>
                 <div
                   key="hotspot-charge-hr"
                   slot="hotspot-charge-hr"
                   data-position="0.205 0.100 0.04"
                   data-normal="0 0 1"
-                  style={{ display: ar1AcidMode === "both" && currentTime >= 28.5 ? "inline-block" : "none" }}
-                  className="pointer-events-none rounded-full border border-orange-300 bg-orange-50/95 px-2 py-0.5 text-[10px] font-bold text-orange-700 shadow-sm"
+                  style={{ display: ar1AcidMode === "both" && currentTime >= 24.5 ? "inline-block" : "none" }}
+                  className="pointer-events-none rounded-full border border-slate-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-slate-800 shadow-sm"
                 >
-                  H⁺ (H₃O⁺)
+                  [H₃O]⁺
                 </div>
               </>
             )}
@@ -1142,14 +1163,12 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   className="pointer-events-none rounded-full border border-rose-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-rose-800 shadow-sm"
                 >
                   {ar2AcidMode === "ch3cooh"
-                    ? currentTime < 6.0 || currentTime >= 21.75
-                      ? lang === "id" ? "CH₃COOH (Asam / Donor H⁺)" : "CH₃COOH (Acid / H⁺ Donor)"
-                      : currentTime < 17.0
-                        ? lang === "id" ? "CH₃COO⁻ (Basa Konjugat)" : "CH₃COO⁻ (Conjugate Base)"
-                        : lang === "id" ? "CH₃COO⁻ ← menerima H⁺ balik (⇌)" : "CH₃COO⁻ ← regains H⁺ (⇌)"
-                    : currentTime < 13.25
-                      ? lang === "id" ? "HNO₃ (Asam / Donor H⁺)" : "HNO₃ (Acid / H⁺ Donor)"
-                      : lang === "id" ? "NO₃⁻ (Basa Konjugat)" : "NO₃⁻ (Conjugate Base)"}
+                    ? currentTime < 7.25 || currentTime >= 19.5
+                      ? "CH₃COOH"
+                      : "[CH₃COO]⁻"
+                    : currentTime < 9.3
+                      ? "HNO₃"
+                      : "[NO₃]⁻"}
                 </div>
                 <div
                   key="ar2-right"
@@ -1159,12 +1178,12 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   className="pointer-events-none rounded-full border border-sky-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-sky-800 shadow-sm"
                 >
                   {ar2AcidMode === "ch3cooh"
-                    ? currentTime < 11.0 || currentTime >= 17.0
-                      ? lang === "id" ? "H₂O (Basa / Akseptor H⁺)" : "H₂O (Base / H⁺ Acceptor)"
-                      : lang === "id" ? "H₃O⁺ (Asam Konjugat ⇌)" : "H₃O⁺ (Conjugate Acid ⇌)"
-                    : currentTime < 13.25
-                      ? lang === "id" ? "H₂O (Basa / Akseptor H⁺)" : "H₂O (Base / H⁺ Acceptor)"
-                      : lang === "id" ? "H₃O⁺ (Asam Konjugat)" : "H₃O⁺ (Conjugate Acid)"}
+                    ? currentTime < 8.8 || currentTime >= 18.0
+                      ? "H₂O"
+                      : "[H₃O]⁺"
+                    : currentTime < 11.2
+                      ? "H₂O"
+                      : "[H₃O]⁺"}
                 </div>
               </>
             )}
@@ -1206,17 +1225,17 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                     display:
                       ar3AcidMode !== "both" &&
                       ((ar3AcidMode === "hno3" &&
-                        ((currentTime >= 152 / SIM_FPS && currentTime < 168 / SIM_FPS) ||
-                          (currentTime >= 194 / SIM_FPS && currentTime < 210 / SIM_FPS) ||
-                          (currentTime >= 240 / SIM_FPS && currentTime < 256 / SIM_FPS) ||
-                          (currentTime >= 288 / SIM_FPS && currentTime < 304 / SIM_FPS))) ||
-                        (ar3AcidMode === "ch3cooh" && currentTime >= 248 / SIM_FPS && currentTime < 276 / SIM_FPS))
+                        ((currentTime >= 146 / SIM_FPS && currentTime < 174 / SIM_FPS) ||
+                          (currentTime >= 184 / SIM_FPS && currentTime < 214 / SIM_FPS) ||
+                          (currentTime >= 230 / SIM_FPS && currentTime < 260 / SIM_FPS) ||
+                          (currentTime >= 276 / SIM_FPS && currentTime < 306 / SIM_FPS))) ||
+                        (ar3AcidMode === "ch3cooh" && currentTime >= 206 / SIM_FPS && currentTime < 278 / SIM_FPS))
                         ? "inline-block"
                         : "none",
                   }}
-                  className="pointer-events-none rounded-full border border-amber-400 bg-amber-50/95 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-sm"
+                  className="pointer-events-none rounded-full border border-slate-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-sm"
                 >
-                  {lang === "id" ? "H₂CO₃ (intermediat → H₂O + CO₂↑)" : "H₂CO₃ (intermediate → H₂O + CO₂↑)"}
+                  [HCO₃]⁻ → H₂CO₃
                 </div>
                 {/* Side-by-side comparison labels (both mode) so fast vs slow contrast is unmistakable! */}
                 <div
@@ -1274,8 +1293,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   className="pointer-events-none rounded-full border border-sky-200 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-sky-900 shadow-sm"
                 >
                   {ar3AcidMode === "hno3"
-                    ? lang === "id" ? "Ca²⁺ & NO₃⁻ bebas" : "Free Ca²⁺ & NO₃⁻"
-                    : lang === "id" ? "Ca²⁺ & CH₃COO⁻ bebas" : "Free Ca²⁺ & CH₃COO⁻"}
+                    ? "[Ca(H₂O)ₙ]²⁺ & [NO₃]⁻"
+                    : "[Ca(H₂O)ₙ]²⁺ & [CH₃COO]⁻"}
                 </div>
               </>
             )}
@@ -1328,6 +1347,81 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
           )}
         </div>
       </div>
+
+      {/* Primary Play / Pause & AR 1 Circuit Switch bar — placed directly below 3D AR canvas for instant access */}
+      <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[#d5e2df] bg-white p-2.5 shadow-sm sm:px-3.5">
+        <button
+          type="button"
+          onClick={togglePlay}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0d6e5c] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#095446]"
+        >
+          {isPlaying ? (
+            <Pause className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Play className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>{isPlaying ? (lang === "id" ? "Jeda" : "Pause") : lang === "id" ? "Putar" : "Play"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={replayAnimation}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#d5e2df] bg-[#f4f7f6] px-3 py-2 text-xs font-semibold text-[#102a24] transition hover:bg-[#e6f4f1]"
+        >
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{lang === "id" ? "Ulangi" : "Replay"}</span>
+        </button>
+
+        {moduleData.id === "ar1" && (
+          <button
+            type="button"
+            onClick={() => {
+              pendingSeekRef.current = 0;
+              setCurrentTime(0);
+              setAr1SwitchOn((prev) => !prev);
+              setIsPlaying(true);
+            }}
+            aria-pressed={ar1SwitchOn}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-xs transition ${
+              ar1SwitchOn
+                ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                : "border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100"
+            }`}
+          >
+            <Power className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {ar1SwitchOn
+                ? lang === "id" ? "Saklar: NYALA (ON)" : "Switch: ON"
+                : lang === "id" ? "Saklar: MATI (OFF)" : "Switch: OFF"}
+            </span>
+          </button>
+        )}
+
+        <div className="flex min-w-[140px] flex-1 items-center">
+          <label htmlFor="anim-scrubber" className="sr-only">
+            {lang === "id" ? "Garis kemajuan animasi" : "Animation progress"}
+          </label>
+          <input
+            id="anim-scrubber"
+            type="range"
+            min={0}
+            max={duration}
+            step={0.1}
+            value={Math.min(currentTime, duration)}
+            onChange={(e) => seekTo(Number(e.target.value))}
+            className="h-2 w-full cursor-pointer accent-[#0d6e5c]"
+          />
+        </div>
+      </div>
+
+      {modelError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900"
+        >
+          {modelError}
+        </div>
+      )}
 
       {/* Viewer mode & camera mode bar (outside canvas so 3D view stays unobstructed) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#d5e2df] bg-white p-2.5 shadow-sm sm:px-3">
@@ -1473,6 +1567,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => {
                   pendingSeekRef.current = 0;
+                  setCurrentTime(0);
+                  setDuration(42);
                   setAr4ViewMode("titration");
                   applyCameraPreset(
                     "full",
@@ -1493,6 +1589,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 type="button"
                 onClick={() => {
                   pendingSeekRef.current = 0;
+                  setCurrentTime(0);
+                  setDuration(21);
                   setAr4ViewMode("single");
                   applyCameraPreset(
                     "single-mech",
@@ -1554,8 +1652,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
           </div>
           <p className="mt-1">
             {lang === "id"
-              ? "Atas: 1 H₃O⁺ mendonorkan proton (H⁺) ke 1 OH⁻ membentuk 2 molekul H₂O terpisah (104,5°). Bawah: 1 Na⁺ (ungu CPK) & 1 NO₃⁻ (resonansi simetris) saling mendekat tanpa berikatan kovalen."
-              : "Top: 1 H₃O⁺ transfers a proton (H⁺) to 1 OH⁻ forming 2 separate H₂O molecules (104.5°). Bottom: 1 Na⁺ (CPK violet) & symmetric NO₃⁻ approach without forming any bond."}
+              ? "Kiri (asal HNO₃): [H₃O]⁺ (atas) & [NO₃]⁻ (bawah). Kanan (asal NaOH): [OH]⁻ (atas) & Na⁺ silver doff (bawah). Saat bereaksi, atom O pada [OH]⁻ menempel pada H milik [H₃O]⁺ dan langsung membentuk 2 H₂O netral, sementara [NO₃]⁻ & Na⁺ tetap bebas sebagai ion penonton."
+              : "Left (from HNO₃): [H₃O]⁺ (top) & [NO₃]⁻ (bottom). Right (from NaOH): [OH]⁻ (top) & matte silver Na⁺ (bottom). During reaction, [OH]⁻ oxygen contacts [H₃O]⁺ hydrogen to immediately form 2 neutral H₂O molecules while [NO₃]⁻ & Na⁺ drift freely as spectator ions."}
           </p>
         </div>
       )}
@@ -1594,25 +1692,27 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 )}
               </div>
               <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-100 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-900">
-                {ar1AcidMode === "ch3cooh"
-                  ? lang === "id" ? "Bohlam: 100%" : "Bulb: 100%"
-                  : lang === "id" ? `Bohlam: ${ar1Metrics.strongBulbPct}%` : `Bulb: ${ar1Metrics.strongBulbPct}%`}
+                {!ar1SwitchOn
+                  ? lang === "id" ? "Saklar OFF · 0%" : "Switch OFF · 0%"
+                  : ar1AcidMode === "ch3cooh"
+                    ? lang === "id" ? "Bohlam: 100%" : "Bulb: 100%"
+                    : lang === "id" ? `Bohlam: ${ar1Metrics.strongBulbPct}%` : `Bulb: ${ar1Metrics.strongBulbPct}%`}
               </span>
             </div>
             {ar1AcidMode === "ch3cooh" ? (
               <p className="mt-1.5 text-xs text-[#4a6660]">
                 {lang === "id"
-                  ? "Terionisasi sempurna (10/10 pasang ion bebas) → lampu menyala 100% terang."
-                  : "Ionizes completely (10/10 free ion pairs) → bulb glows brightly at 100%."}
+                  ? "Terionisasi sempurna (8/8 pasang [H₃O]⁺ + [NO₃]⁻) → lampu terang saat saklar ON."
+                  : "Ionizes completely (8/8 [H₃O]⁺ + [NO₃]⁻ pairs) → bright bulb when switch is ON."}
               </p>
             ) : (
               <>
                 <div className="mt-1.5 flex items-baseline justify-between">
                   <span className="text-xs text-[#4a6660]">
-                    {lang === "id" ? "Pasangan ion bebas:" : "Free ion pairs:"}
+                    {lang === "id" ? "Pasangan ion [H₃O]⁺/[NO₃]⁻:" : "[H₃O]⁺/[NO₃]⁻ ion pairs:"}
                   </span>
                   <span className="font-mono text-base font-bold text-[#102a24]">
-                    {ar1Metrics.strongPairs} / 10
+                    {ar1Metrics.strongPairs} / {ar1Metrics.total}
                   </span>
                 </div>
                 <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-rose-100">
@@ -1670,22 +1770,24 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 )}
               </div>
               <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
-                {ar1AcidMode === "hno3"
-                  ? lang === "id" ? "Bohlam: ~20%" : "Bulb: ~20%"
-                  : lang === "id" ? `Bohlam: ${ar1Metrics.weakBulbPct}%` : `Bulb: ${ar1Metrics.weakBulbPct}%`}
+                {!ar1SwitchOn
+                  ? lang === "id" ? "Saklar OFF · 0%" : "Switch OFF · 0%"
+                  : ar1AcidMode === "hno3"
+                    ? lang === "id" ? "Bohlam: Redup" : "Bulb: Dim"
+                    : lang === "id" ? `Bohlam: ${ar1Metrics.weakBulbPct}%` : `Bulb: ${ar1Metrics.weakBulbPct}%`}
               </span>
             </div>
             {ar1AcidMode === "hno3" ? (
               <p className="mt-1.5 text-xs text-[#4a6660]">
                 {lang === "id"
-                  ? "Terionisasi sebagian (~2/10 dalam kesetimbangan ⇌, 8 tetap utuh) → lampu redup (~20%)."
-                  : "Ionizes partially (~2/10 in ⇌ equilibrium, 8 remain intact) → bulb glows dimly (~20%)."}
+                  ? "Terionisasi sebagian (~2/8 dalam kesetimbangan ⇌, mayoritas utuh) → lampu redup saat saklar ON."
+                  : "Ionizes partially (~2/8 in ⇌ equilibrium, mostly intact) → dim bulb when switch is ON."}
               </p>
             ) : (
               <>
                 <div className="mt-1.5 flex items-baseline justify-between gap-2">
                   <span className="text-xs text-[#4a6660]">
-                    {lang === "id" ? "Pasangan ion bebas:" : "Free ion pairs:"}
+                    {lang === "id" ? "Pasangan ion [H₃O]⁺/[CH₃COO]⁻:" : "[H₃O]⁺/[CH₃COO]⁻ ion pairs:"}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {ar1Metrics.inEquilibrium && (
@@ -1694,7 +1796,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                       </span>
                     )}
                     <span className="font-mono text-base font-bold text-[#102a24]">
-                      {ar1Metrics.weakPairs} / 10
+                      {ar1Metrics.weakPairs} / {ar1Metrics.total}
                     </span>
                   </div>
                 </div>
@@ -1762,8 +1864,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               </div>
               <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-900">
                 {currentTime < 8
-                  ? lang === "id" ? "0–8 dtk · Makro" : "0–8 s · Macro"
-                  : lang === "id" ? "8–24 dtk · Molekuler" : "8–24 s · Molecular"}
+                  ? lang === "id" ? "Tahap Makro" : "Macro Phase"
+                  : lang === "id" ? "Tahap Molekuler" : "Molecular Phase"}
               </span>
             </div>
             <p className="mt-1.5 font-mono text-[11px] font-semibold text-[#102a24]">
@@ -1774,7 +1876,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div className="flex items-center justify-between text-[11px] text-[#4a6660]">
                   <span>{lang === "id" ? "Kristal CaCO₃ terkikis:" : "CaCO₃ crystal eroded:"}</span>
                   <span className="font-mono font-bold text-rose-800">
-                    {ar3Metrics.strongEroded}/4 · CO₂↑: {ar3Metrics.strongCo2} · H⁺: {ar3Metrics.strongHFree}
+                    {ar3Metrics.strongEroded}/4 · CO₂↑: {ar3Metrics.strongCo2} · [H₃O]⁺: {ar3Metrics.strongHFree}
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-rose-100">
@@ -1823,8 +1925,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               </div>
               <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
                 {currentTime < 8
-                  ? lang === "id" ? "0–8 dtk · Makro" : "0–8 s · Macro"
-                  : lang === "id" ? "8–24 dtk · Molekuler" : "8–24 s · Molecular"}
+                  ? lang === "id" ? "Tahap Makro" : "Macro Phase"
+                  : lang === "id" ? "Tahap Molekuler" : "Molecular Phase"}
               </span>
             </div>
             <p className="mt-1.5 font-mono text-[11px] font-semibold text-[#102a24]">
@@ -1835,7 +1937,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div className="flex items-center justify-between text-[11px] text-[#4a6660]">
                   <span>{lang === "id" ? "Kristal CaCO₃ terkikis:" : "CaCO₃ crystal eroded:"}</span>
                   <span className="font-mono font-bold text-emerald-800">
-                    {ar3Metrics.weakEroded}/4 · CO₂↑: {ar3Metrics.weakCo2} · H⁺: {ar3Metrics.weakHFree}
+                    {ar3Metrics.weakEroded}/4 · CO₂↑: {ar3Metrics.weakCo2} · [H₃O]⁺: {ar3Metrics.weakHFree}
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-emerald-100">
@@ -1881,21 +1983,21 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             <div className="flex items-center gap-2">
               <span className="rounded-full border border-[#d5e2df] bg-[#f8fbfa] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#102a24]">
                 {lang === "id"
-                  ? `Buret: Na⁺=${ar4Metrics.buretteRemaining}, OH⁻=${ar4Metrics.buretteRemaining}`
-                  : `Burette: Na⁺=${ar4Metrics.buretteRemaining}, OH⁻=${ar4Metrics.buretteRemaining}`}
+                  ? `Buret: Na⁺=${ar4Metrics.buretteRemaining}, [OH]⁻=${ar4Metrics.buretteRemaining}`
+                  : `Burette: Na⁺=${ar4Metrics.buretteRemaining}, [OH]⁻=${ar4Metrics.buretteRemaining}`}
               </span>
               <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${ar4Metrics.badgeClass}`}>
                 {ar4Metrics.colorLabel[lang]}
               </span>
             </div>
           </div>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs sm:grid-cols-6">
+          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs sm:grid-cols-5">
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-orange-700">H₃O⁺</div>
+              <div className="font-bold text-slate-800">[H₃O]⁺</div>
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.h3o}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-red-700">OH⁻</div>
+              <div className="font-bold text-red-700">[OH]⁻</div>
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.oh}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
@@ -1903,16 +2005,12 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.h2o}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-violet-700">Na⁺</div>
+              <div className="font-bold text-slate-700">Na⁺</div>
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.na}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-sky-700">NO₃⁻</div>
+              <div className="font-bold text-sky-700">[NO₃]⁻</div>
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.no3}</div>
-            </div>
-            <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-amber-700">BTB</div>
-              <div className="font-mono text-[11px] font-bold text-[#102a24]">{ar4Metrics.ind}</div>
             </div>
           </div>
         </div>
@@ -1963,54 +2061,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         </div>
       )}
 
-      {/* Animation Scrubber & Playback Bar */}
+      {/* Clickable Process Stages ("Tahapan Proses") — ZERO numeric timestamps */}
       <div className="rounded-2xl border border-[#d5e2df] bg-white p-3.5 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={togglePlay}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0d6e5c] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#095446]"
-          >
-            {isPlaying ? (
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{isPlaying ? (lang === "id" ? "Jeda" : "Pause") : lang === "id" ? "Putar" : "Play"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={replayAnimation}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#d5e2df] bg-[#f4f7f6] px-3 py-1.5 text-xs font-medium text-[#102a24] hover:bg-[#e6f4f1]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{lang === "id" ? "Ulangi" : "Replay"}</span>
-          </button>
-
-          <div className="flex min-w-[160px] flex-1 items-center gap-2.5">
-            <label htmlFor="anim-scrubber" className="sr-only">
-              {lang === "id" ? "Garis waktu animasi" : "Animation timeline"}
-            </label>
-            <input
-              id="anim-scrubber"
-              type="range"
-              min={0}
-              max={duration}
-              step={0.1}
-              value={Math.min(currentTime, duration)}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              className="h-2 w-full cursor-pointer accent-[#0d6e5c]"
-            />
-            <span className="w-20 shrink-0 text-right font-mono text-xs text-[#4a6660]">
-              {formatTime(currentTime)} / {formatTime(duration)}
-            </span>
-          </div>
-        </div>
-
-        {/* Clickable Process Stages ("Tahapan Proses") */}
         <div
-          className={`mt-3 grid gap-2 ${
+          className={`grid gap-2 ${
             activeStages.length === 4
               ? "grid-cols-1 sm:grid-cols-2 @[720px]:grid-cols-4"
               : "grid-cols-1 sm:grid-cols-2 @[640px]:grid-cols-3"
@@ -2038,9 +2092,6 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   <span className="text-xs font-bold text-[#0d6e5c]">
                     {stage.label[lang]}
                   </span>
-                  <span className="font-mono text-[11px] text-[#4a6660]">
-                    {formatTime(stage.timeSeconds)}
-                  </span>
                 </div>
                 <p className="mt-1 text-xs leading-snug text-[#4a6660]">
                   {stage.description[lang]}
@@ -2051,10 +2102,10 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         </div>
       </div>
 
-      {/* Molecule / Species Legend */}
+      {/* Structure Legend (direct structure names, no per-atom breakdown) */}
       <div className="rounded-2xl border border-[#d5e2df] bg-white p-3.5 shadow-sm">
         <h3 className="text-xs font-bold tracking-wide text-[#4a6660] uppercase">
-          {lang === "id" ? "Keterangan Warna Molekul & Ion (Standar Molymod)" : "Molecule & Ion Color Legend (Molymod Standard)"}
+          {lang === "id" ? "Keterangan Struktur Molekul & Ion" : "Molecule & Ion Structure Legend"}
         </h3>
         <ul className="mt-2.5 flex flex-wrap gap-2.5">
           {moduleData.atomLegend.map((item) => (
