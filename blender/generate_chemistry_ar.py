@@ -1163,11 +1163,11 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
     key_scale(mol_stage, F_TRANS + 8, (1.0, 1.0, 1.0))
     key_scale(mol_stage, FRAME_END, (1.0, 1.0, 1.0))
 
-    bench_w = 0.50 if is_both else 0.30
-    add_box("MolBench", (bench_w, 0.18, 0.008), (0.0, 0.0, 0.004), mats["base"], parent=mol_stage)
-    add_cylinder("MolWaterSurface", 0.23 if is_both else 0.13, 0.0025, (0.0, 0.0, 0.145), mats["water"], parent=mol_stage, vertices=28)
+    bench_w = 0.66 if is_both else 0.40
+    add_box("MolBench", (bench_w, 0.22, 0.008), (0.0, 0.0, 0.004), mats["base"], parent=mol_stage)
+    add_cylinder("MolWaterSurface", 0.31 if is_both else 0.18, 0.0025, (0.0, 0.0, 0.215), mats["water"], parent=mol_stage, vertices=28)
 
-    A_SCALE_AR3 = 0.0110
+    A_SCALE_AR3 = 0.0094
     R_CA = atom_radius("Ca", A_SCALE_AR3)
     R_C = atom_radius("C", A_SCALE_AR3)
     R_O = atom_radius("O", A_SCALE_AR3)
@@ -1437,7 +1437,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                     key_loc(co2_prod, f, (
                         lift_v.x + 0.010 + 0.012 * math.sin(u_rise * math.pi * 2.0 + phase_seed),
                         lift_v.y - 0.006 + 0.008 * math.cos(u_rise * math.pi * 1.5 + phase_seed),
-                        lift_v.z + 0.132 * u_rise + 0.016 * drift,
+                        lift_v.z + 0.200 * u_rise + 0.016 * drift,
                     ))
                     key_rot(co2_prod, f, (0.2 + u_rise * 0.5, 0.3 + u_rise * 0.7, 0.4 + u_rise * 1.0))
                     u_w = smoothstep(min(1.0, max(0.0, (f - f_split) / max(1, FRAME_END - f_split))))
@@ -1445,7 +1445,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                     key_loc(h2o_prod, f, (
                         lift_v.x - 0.010 - 0.024 * u_w * sign_x,
                         lift_v.y + 0.008 + 0.018 * math.sin(u_w * math.pi + phase_seed),
-                        min(0.126, lift_v.z + 0.042 * u_w),
+                        min(0.200, lift_v.z + 0.042 * u_w),
                     ))
                     key_rot(h2o_prod, f, (u_w * 0.8, u_w * 1.1, u_w * 0.6))
 
@@ -1457,7 +1457,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                 rad = math.radians(deg)
                 target_off = Vector((hydr_dist * math.cos(rad), 0.0, hydr_dist * math.sin(rad)))
                 # Start swimming in solution above/beside the crystal
-                start_w = Vector((ca_pos[0] + 0.045 * math.cos(rad), 0.030 * math.sin(rad + phase_seed), 0.095 + 0.018 * math.sin(rad)))
+                start_w = Vector((ca_pos[0] + 0.060 * math.cos(rad), 0.040 * math.sin(rad + phase_seed), 0.140 + 0.026 * math.sin(rad)))
                 hw = build_h2o_bent(f"{prefix}_{w_tag}_HydrH2O_{k}", tuple(start_w), mats, lane, A_SCALE_AR3 * 0.85, solvent=False)
                 hydr_waters.append((hw, start_w, target_off, rad))
 
@@ -1473,7 +1473,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                     ca_curr = Vector((
                         ca_pos[0] * 1.25 + 0.038 * math.sin(ang_ca),
                         ca_pos[1] * 1.15 + 0.024 * math.cos(ang_ca * 0.9),
-                        min(0.126, ca_pos[2] + 0.034 + 0.046 * min(1.0, u * 1.3) + 0.008 * math.sin(ang_ca * 1.3)),
+                        min(0.200, ca_pos[2] + 0.034 + 0.046 * min(1.0, u * 1.3) + 0.008 * math.sin(ang_ca * 1.3)),
                     ))
                 key_loc(ca_obj, f, tuple(ca_curr))
 
@@ -1494,37 +1494,37 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
         u4_co3, u4_ca = (-0.020,  0.016, 0.023), (-0.020, -0.016, 0.023)
 
         if is_strong:
-            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.044, 0.026, 0.106), (0.058, 0.010, 0.102)], 130, 148, 164, 178, 0.0)
-            add_dissolution_wave("Wave2", u2_co3, u2_ca, [(-0.062, -0.024, 0.098), (0.022, -0.040, 0.112)], 166, 186, 202, 216, 1.5)
-            add_dissolution_wave("Wave3", u3_co3, u3_ca, [(0.062, -0.030, 0.118), (-0.010, -0.046, 0.122)], 212, 232, 248, 262, 3.0)
-            add_dissolution_wave("Wave4", u4_co3, u4_ca, [(-0.066, 0.032, 0.122), (0.046, 0.038, 0.126)], 258, 278, 294, 308, 4.5)
+            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.057, 0.034, 0.129), (0.075, 0.013, 0.123)], 130, 148, 164, 178, 0.0)
+            add_dissolution_wave("Wave2", u2_co3, u2_ca, [(-0.081, -0.031, 0.115), (0.029, -0.052, 0.140)], 166, 186, 202, 216, 1.5)
+            add_dissolution_wave("Wave3", u3_co3, u3_ca, [(0.081, -0.039, 0.151), (-0.013, -0.060, 0.158)], 212, 232, 248, 262, 3.0)
+            add_dissolution_wave("Wave4", u4_co3, u4_ca, [(-0.086, 0.042, 0.158), (0.060, 0.049, 0.165)], 258, 278, 294, 308, 4.5)
         else:
-            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.056, 0.026, 0.114), (0.064, 0.010, 0.112)], 148, 206, 248, 278, 0.8)
+            add_dissolution_wave("Wave1", u1_co3, u1_ca, [(-0.073, 0.034, 0.143), (0.083, 0.013, 0.140)], 148, 206, 248, 278, 0.8)
             for tag_s, c_pos, ca_p in [("U2", u2_co3, u2_ca), ("U3", u3_co3, u3_ca), ("U4", u4_co3, u4_ca)]:
                 build_static_co3_ion(f"{prefix}_{tag_s}_IntactCO3", c_pos, lane)
                 build_ca2_ion(f"{prefix}_{tag_s}_IntactCa", ca_p, lane)
 
             # AR 3B: strictly 4 intact CH3COOH molecules
             intact_spots = [
-                (-0.072, -0.026, 0.092),
-                ( 0.070,  0.024, 0.112),
-                (-0.042,  0.038, 0.122),
-                ( 0.058, -0.034, 0.088),
+                (-0.094, -0.034, 0.105),
+                ( 0.091,  0.031, 0.140),
+                (-0.055,  0.049, 0.158),
+                ( 0.075, -0.044, 0.098),
             ]
             for m_i, (mx, my, mz) in enumerate(intact_spots):
                 mol = build_intact_ch3cooh_static(f"{prefix}_IntactCH3COOH_{m_i}", (mx, my, mz), mats, lane, A_SCALE_AR3)
                 for f in range(F_TRANS, FRAME_END + 1, 20):
                     ang = f * 0.035 + m_i * 1.5
-                    key_loc(mol, f, (mx + 0.010 * math.cos(ang), my + 0.008 * math.sin(ang), min(0.132, mz + 0.007 * math.sin(ang * 0.8))))
+                    key_loc(mol, f, (mx + 0.010 * math.cos(ang), my + 0.008 * math.sin(ang), min(0.195, mz + 0.007 * math.sin(ang * 0.8))))
                     key_rot(mol, f, (ang * 0.28, ang * 0.22, ang * 0.36))
 
         if is_strong:
             anion_bases = [
-                (-0.074, 0.030, 0.082), (0.072, -0.028, 0.088), (0.044, 0.040, 0.122), (-0.056, -0.040, 0.120),
-                (0.004, 0.048, 0.094), (-0.076, -0.010, 0.110), (0.074, 0.014, 0.114), (-0.022, -0.050, 0.084),
+                (-0.096, 0.039, 0.087), (0.094, -0.036, 0.098), (0.057, 0.052, 0.158), (-0.073, -0.052, 0.154),
+                (0.005, 0.062, 0.108), (-0.099, -0.013, 0.136), (0.096, 0.018, 0.143), (-0.029, -0.065, 0.091),
             ]
         else:
-            anion_bases = [(-0.054, 0.030, 0.096), (0.054, -0.026, 0.104)]
+            anion_bases = [(-0.070, 0.039, 0.111), (0.070, -0.034, 0.126)]
         for a_i, (bx, by, bz) in enumerate(anion_bases):
             an = (
                 build_no3_resonance(f"{prefix}_FreeNO3_{a_i}", (bx, by, bz), mats, lane, A_SCALE_AR3, plane="XZ", with_bracket=True, badge_scale=0.72)
@@ -1536,7 +1536,7 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
                 key_loc(an, f, (
                     bx + 0.014 * math.cos(ang),
                     by + 0.012 * math.sin(ang * 1.15),
-                    min(0.130, max(0.070, bz + 0.010 * math.sin(ang * 0.85))),
+                    min(0.195, max(0.075, bz + 0.010 * math.sin(ang * 0.85))),
                 ))
                 key_rot(an, f, (ang * 0.22, ang * 0.18, ang * 0.30))
 
@@ -1545,8 +1545,8 @@ def _build_ar3_scene(mode: str, base_name: str) -> None:
     elif mode == "ch3cooh":
         build_molecular_reaction_lane("CH3COOH", 0.0, is_strong=False)
     else:
-        build_molecular_reaction_lane("HNO3", -0.132, is_strong=True)
-        build_molecular_reaction_lane("CH3COOH", 0.132, is_strong=False)
+        build_molecular_reaction_lane("HNO3", -0.165, is_strong=True)
+        build_molecular_reaction_lane("CH3COOH", 0.165, is_strong=False)
 
     export_both(base_name)
 

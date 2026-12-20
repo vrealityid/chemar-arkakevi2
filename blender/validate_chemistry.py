@@ -86,7 +86,12 @@ def validate_radii_and_palette() -> None:
         raise AssertionError(f"[COLOR] H_plus must be white, got RGB={hp_rgb}")
 
     # Verify Na+ and Ca2+ are neutral silver-grey doff (non-violet, non-orange)
-    for key in ("Na_plus", "Ca2_plus"):
+    # Na+ follows CPK alkali-metal violet (blue-dominant, red > green)
+    nr, ng, nb = MOLYMOD["Na_plus"][:3]
+    if not (nb > nr > ng and nb > 0.6):
+        raise AssertionError(f"[COLOR] Na_plus must be CPK violet, got RGB={(nr, ng, nb)}")
+
+    for key in ("Ca2_plus",):
         r, g, b = MOLYMOD[key][:3]
         if max(abs(r - g), abs(g - b), abs(r - b)) > 0.09 or not (0.30 <= r <= 0.78):
             raise AssertionError(f"[COLOR] {key} must be neutral silver-grey doff, got RGB={(r, g, b)}")

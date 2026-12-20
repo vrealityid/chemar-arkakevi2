@@ -21,6 +21,9 @@ export interface ModelViewerElement extends HTMLElement {
   pause: () => void;
   activateAR: () => Promise<void>;
   resetTurntableRotation?: () => void;
+  getCameraOrbit?: () => { theta: number; phi: number; radius: number };
+  getCameraTarget?: () => { x: number; y: number; z: number };
+  getFieldOfView?: () => number;
 }
 
 declare module "react" {
@@ -39,6 +42,9 @@ declare module "react" {
           "camera-controls"?: boolean | string;
           "camera-orbit"?: string;
           "camera-target"?: string;
+          "disable-zoom"?: boolean | string;
+          "min-camera-orbit"?: string;
+          "max-camera-orbit"?: string;
           "shadow-intensity"?: string;
           "environment-image"?: string;
           exposure?: string;

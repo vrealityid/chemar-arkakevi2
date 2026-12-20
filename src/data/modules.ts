@@ -297,8 +297,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
     durationSeconds: 24,
     glbPath: "/models/ar3_caco3_reaction.glb",
     usdzPath: "/models/ar3_caco3_reaction.usdz",
-    cameraOrbit: "0deg 74deg 0.56m",
-    cameraTarget: "0m 0.095m 0m",
+    cameraOrbit: "0deg 74deg 0.74m",
+    cameraTarget: "0m 0.12m 0m",
     macro: {
       id: "Tabung asam kuat HNO₃ menghasilkan gelembung gas CO₂ jauh lebih cepat dan melimpah daripada CH₃COOH. Pilih reaksi satu per satu (HNO₃ atau CH₃COOH) atau bandingkan keduanya.",
       en: "Strong acid HNO₃ evolves CO₂ gas bubbles much faster and more abundantly than CH₃COOH. Inspect each reaction individually or compare both side by side.",
@@ -335,8 +335,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
           id: "Bandingkan derasnya gelembung CO₂ di tabung HNO₃ (kiri, cepat) vs CH₃COOH (kanan, lambat).",
           en: "Compare rapid CO₂ bubbling in HNO₃ (left) vs slow bubbling in CH₃COOH (right).",
         },
-        cameraOrbit: "0deg 74deg 0.56m",
-        cameraTarget: "0m 0.095m 0m",
+        cameraOrbit: "0deg 74deg 0.74m",
+        cameraTarget: "0m 0.12m 0m",
         cameraLabel: { id: "Tabung Makro", en: "Macro Tubes" },
       },
       {
@@ -347,8 +347,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
           id: "[H₃O]⁺ menyerang O pada [CO₃]²⁻ membentuk [HCO₃]⁻ lalu H₂CO₃; H₂O (sisi O) mengelilingi dan membawa Ca²⁺ lepas.",
           en: "[H₃O]⁺ attacks [CO₃]²⁻ oxygens via [HCO₃]⁻ to H₂CO₃; H₂O (O-side) surrounds and carries Ca²⁺ away.",
         },
-        cameraOrbit: "0deg 72deg 0.62m",
-        cameraTarget: "0m 0.095m 0m",
+        cameraOrbit: "0deg 72deg 0.80m",
+        cameraTarget: "0m 0.12m 0m",
         cameraLabel: { id: "Bandingkan Laju 4:1", en: "Compare 4:1 Rate" },
       },
       {
@@ -359,8 +359,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
           id: "H₂CO₃ terurai menjadi gas CO₂↑ dan H₂O. Kristal pada HNO₃ terkikis 4/4, sedangkan pada CH₃COOH baru 1/4.",
           en: "H₂CO₃ decomposes into rising CO₂↑ and H₂O. Crystal erodes 4/4 in HNO₃ vs only 1/4 in CH₃COOH.",
         },
-        cameraOrbit: "0deg 72deg 0.62m",
-        cameraTarget: "0m 0.095m 0m",
+        cameraOrbit: "0deg 72deg 0.80m",
+        cameraTarget: "0m 0.12m 0m",
         cameraLabel: { id: "Hasil 4/4 vs 1/4", en: "Result 4/4 vs 1/4" },
       },
     ],
@@ -427,8 +427,8 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
       en: "Adding NaOH from the burette into HNO₃ + Bromothymol Blue (BTB) shifts solution color sigmoidally: Pure Yellow (acidic, pH < 6) → Green (equivalence, pH ≈ 7) → Blue (excess base, pH > 7.6).",
     },
     submicro: {
-      id: "Di buret terdapat ion Na⁺ (silver doff, +) dan [OH]⁻ (−) bergerak bebas (tidak ada molekul NaOH utuh). Di labu terdapat [H₃O]⁺ (putih berkurung +) dan [NO₃]⁻ (−) bergerak bebas. Saat [OH]⁻ bertemu [H₃O]⁺, atom O milik [OH]⁻ menempel pada H milik [H₃O]⁺ dan langsung membentuk 2 molekul H₂O netral. Indikator BTB ditampilkan melalui perubahan warna cairan.",
-      en: "Inside the burette, Na⁺ (matte silver, +) and [OH]⁻ (−) move freely (no intact NaOH molecules). Inside the flask, [H₃O]⁺ (all-white H, bracketed +) and [NO₃]⁻ (−) move freely. When [OH]⁻ meets [H₃O]⁺, OH⁻'s oxygen contacts H₃O⁺'s hydrogen and immediately forms 2 neutral H₂O molecules. BTB is represented via solution color.",
+      id: "Di buret terdapat ion Na⁺ (ungu, +) dan [OH]⁻ (−) bergerak bebas (tidak ada molekul NaOH utuh). Di labu terdapat [H₃O]⁺ (putih berkurung +) dan [NO₃]⁻ (−) bergerak bebas. Saat [OH]⁻ bertemu [H₃O]⁺, atom O milik [OH]⁻ menempel pada H milik [H₃O]⁺ dan langsung membentuk 2 molekul H₂O netral. Indikator BTB ditampilkan melalui perubahan warna cairan.",
+      en: "Inside the burette, Na⁺ (violet, +) and [OH]⁻ (−) move freely (no intact NaOH molecules). Inside the flask, [H₃O]⁺ (all-white H, bracketed +) and [NO₃]⁻ (−) move freely. When [OH]⁻ meets [H₃O]⁺, OH⁻'s oxygen contacts H₃O⁺'s hydrogen and immediately forms 2 neutral H₂O molecules. BTB is represented via solution color.",
     },
     symbolicEquations: [
       {
@@ -512,7 +512,7 @@ export const CHEMISTRY_MODULES: ChemistryModule[] = [
       { symbol: "[H₃O]⁺", color: "#e2e8f0", label: { id: "Ion hidronium (berkurung + muatan +)", en: "Hydronium ion (bracketed, + charge)" } },
       { symbol: "[OH]⁻", color: "#e02426", label: { id: "Ion hidroksida (berkurung + muatan −)", en: "Hydroxide ion (bracketed, − charge)" } },
       { symbol: "H₂O", color: "#fb7185", label: { id: "Molekul air netral hasil netralisasi", en: "Neutral water molecule from neutralization" } },
-      { symbol: "Na⁺", color: "#c2c7cc", label: { id: "Ion natrium (silver doff, muatan +)", en: "Sodium ion (matte silver, + charge)" } },
+      { symbol: "Na⁺", color: "#9457eb", label: { id: "Ion natrium (ungu, muatan +)", en: "Sodium ion (violet, + charge)" } },
       { symbol: "[NO₃]⁻", color: "#3073f0", label: { id: "Ion nitrat (berkurung + muatan −)", en: "Nitrate ion (bracketed, − charge)" } },
     ],
     quickCheck: {

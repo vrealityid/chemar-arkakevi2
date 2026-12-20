@@ -93,8 +93,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
           : "0deg 74deg 0.72m"
         : moduleData.id === "ar3"
           ? compact
-            ? "0deg 72deg 0.78m"
-            : "0deg 72deg 0.62m"
+            ? "0deg 72deg 0.98m"
+            : "0deg 72deg 0.78m"
           : moduleData.id === "ar4" && compact
             ? "16deg 76deg 1.30m"
             : moduleData.cameraOrbit;
@@ -102,7 +102,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
       moduleData.id === "ar1"
         ? "0m 0.168m 0m"
         : moduleData.id === "ar3"
-          ? "0m 0.095m 0m"
+          ? "0m 0.12m 0m"
           : moduleData.cameraTarget;
     const initialDuration =
       moduleData.id === "ar1" || moduleData.id === "ar3" ? 24 : moduleData.durationSeconds;
@@ -283,11 +283,123 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     setCurrentTime(seconds);
   };
 
-  const handleZoomIn = () => {
+  // Zoom anchored at a screen point (cursor / pinch midpoint): the world point under the
+  // pointer stays fixed on screen while the camera radius changes, so users can zoom straight
+  // into whatever they are pointing at instead of always zooming to the model center.
+  const camGoalRef = useRef<{
+    stamp: number;
+    theta: number;
+    phi: number;
+    radius: number;
+    tx: number;
+    ty: number;
+    tz: number;
+  } | null>(null);
+
+  const zoomAtPoint = (factor: number, clientX?: number, clientY?: number) => {
     const el = viewerRef.current;
-    if (!el) return;
-    // Gently narrow camera-orbit radius or field-of-view
-    el.setAttribute("field-of-view", "28deg");
+    if (!el || !el.getCameraOrbit || !el.getCameraTarget) return;
+    const now = performance.now();
+    let g = camGoalRef.current;
+    if (!g || now - g.stamp > 450) {
+      const o = el.getCameraOrbit();
+      const t = el.getCameraTarget();
+      g = { stamp: now, theta: o.theta, phi: o.phi, radius: o.radius, tx: t.x, ty: t.y, tz: t.z };
+    }
+    const rect = el.getBoundingClientRect();
+    const nx = clientX === undefined ? 0 : ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = clientY === undefined ? 0 : 1 - ((clientY - rect.top) / rect.height) * 2;
+    const fovDeg = el.getFieldOfView ? el.getFieldOfView() : 30;
+    const halfH = Math.tan((fovDeg * Math.PI) / 360);
+    const aspect = rect.width / Math.max(1, rect.height);
+
+    const newRadius = Math.min(2.6, Math.max(0.1, g.radius * factor));
+    const k = 1 - newRadius / g.radius;
+    const sinP = Math.sin(g.phi);
+    const cosP = Math.cos(g.phi);
+    const sinT = Math.sin(g.theta);
+    const cosT = Math.cos(g.theta);
+    // Camera basis: right = (cosT, 0, -sinT); up = (-cosP sinT, sinP, -cosP cosT)
+    const offX = nx * g.radius * halfH * aspect;
+    const offY = ny * g.radius * halfH;
+    const px = cosT * offX + -cosP * sinT * offY;
+    const py = sinP * offY;
+    const pz = -sinT * offX + -cosP * cosT * offY;
+
+    g.tx += px * k;
+    g.ty += py * k;
+    g.tz += pz * k;
+    g.radius = newRadius;
+    g.stamp = now;
+    camGoalRef.current = g;
+
+    el.setAttribute("camera-orbit", `${g.theta}rad ${g.phi}rad ${g.radius}m`);
+    el.setAttribute("camera-target", `${g.tx}m ${g.ty}m ${g.tz}m`);
+    el.setAttribute("field-of-view", "auto");
+    setActiveCameraPreset("custom");
+  };
+
+  const zoomAtPointRef = useRef(zoomAtPoint);
+  zoomAtPointRef.current = zoomAtPoint;
+
+  // Mouse wheel / trackpad pinch (laptop) and two-finger pinch (phone / tablet)
+  useEffect(() => {
+    const el = viewerRef.current;
+    if (!el || !mvReady) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const dy = e.deltaY * unit;
+      const speed = e.ctrlKey ? 0.012 : 0.0016;
+      const factor = Math.exp(Math.max(-220, Math.min(220, dy)) * speed);
+      zoomAtPointRef.current(factor, e.clientX, e.clientY);
+    };
+
+    const pts = new Map<number, { x: number; y: number }>();
+    let lastDist = 0;
+    const dist = () => {
+      const [a, b] = Array.from(pts.values());
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) lastDist = dist();
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size !== 2) return;
+      const d = dist();
+      if (lastDist > 0 && d > 0) {
+        const [a, b] = Array.from(pts.values());
+        const ratio = Math.max(0.8, Math.min(1.25, lastDist / d));
+        zoomAtPointRef.current(ratio, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      }
+      lastDist = d;
+    };
+    const onUp = (e: PointerEvent) => {
+      pts.delete(e.pointerId);
+      lastDist = 0;
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+    };
+  }, [mvReady]);
+
+  const handleZoomIn = () => {
+    zoomAtPoint(0.78);
   };
 
   const applyCameraPreset = (presetId: string, orbit: string, target: string) => {
@@ -308,9 +420,9 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     }
     if (moduleData.id === "ar3") {
       if (ar3AcidMode !== "both") {
-        return isCompactViewport ? "0deg 74deg 0.52m" : "0deg 74deg 0.44m";
+        return isCompactViewport ? "0deg 74deg 0.68m" : "0deg 74deg 0.58m";
       }
-      return isCompactViewport ? "0deg 72deg 0.78m" : moduleData.cameraOrbit;
+      return isCompactViewport ? "0deg 72deg 0.98m" : moduleData.cameraOrbit;
     }
     if (moduleData.id === "ar4") {
       if (ar4ViewMode === "single") {
@@ -325,9 +437,9 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     moduleData.id === "ar1" && ar1AcidMode !== "both"
       ? "0m 0.168m 0m"
       : moduleData.id === "ar3" && ar3AcidMode !== "both"
-        ? "0m 0.095m 0m"
+        ? "0m 0.12m 0m"
         : moduleData.id === "ar4" && ar4ViewMode === "single"
-          ? "0m 0.095m 0m"
+          ? "0m 0.12m 0m"
           : moduleData.cameraTarget;
 
   // Keep default full-view camera synced if viewport orientation/width crosses mobile breakpoint
@@ -377,12 +489,12 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     const nextOrbit =
       nextMode === "both"
         ? isCompactViewport
-          ? "0deg 72deg 0.78m"
+          ? "0deg 72deg 0.98m"
           : moduleData.cameraOrbit
         : isCompactViewport
-          ? "0deg 74deg 0.52m"
-          : "0deg 74deg 0.44m";
-    const nextTarget = nextMode === "both" ? moduleData.cameraTarget : "0m 0.095m 0m";
+          ? "0deg 74deg 0.68m"
+          : "0deg 74deg 0.58m";
+    const nextTarget = nextMode === "both" ? moduleData.cameraTarget : "0m 0.12m 0m";
     applyCameraPreset("full", nextOrbit, nextTarget);
   };
 
@@ -448,7 +560,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
     } else {
       base = ext === "glb" ? moduleData.glbPath : moduleData.usdzPath;
     }
-    return `${base}?v=22c`;
+    return `${base}?v=22d`;
   };
 
   const activeGlbSrc = resolveModelAsset("glb");
@@ -593,8 +705,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             id: "CaCO₃ + HNO₃ 0,1 M menghasilkan gelembung gas CO₂ sangat cepat dan melimpah.",
             en: "CaCO₃ + 0.1 M HNO₃ produces rapid, abundant CO₂ gas bubbles.",
           },
-          cameraOrbit: "0deg 74deg 0.44m",
-          cameraTarget: "0m 0.095m 0m",
+          cameraOrbit: "0deg 74deg 0.58m",
+          cameraTarget: "0m 0.12m 0m",
           cameraLabel: { id: "Tabung Makro", en: "Macro Tube" },
         },
         {
@@ -617,7 +729,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             id: "Keempat unit kristal terurai menjadi H₂O(l) dan 4 gas CO₂(g)↑; 4 Ca²⁺ terhidrasi & 8 [NO₃]⁻ bebas di larutan.",
             en: "All 4 crystal units decompose into H₂O(l) and 4 rising CO₂(g)↑; 4 hydrated Ca²⁺ & 8 [NO₃]⁻ move freely.",
           },
-          cameraOrbit: "0deg 74deg 0.44m",
+          cameraOrbit: "0deg 74deg 0.58m",
           cameraTarget: "0m 0.105m 0m",
           cameraLabel: { id: "Produk & 4 CO₂↑", en: "Products & 4 CO₂↑" },
         },
@@ -633,8 +745,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             id: "CaCO₃ + CH₃COOH 0,1 M menghasilkan gelembung gas CO₂ lebih sedikit dan lambat.",
             en: "CaCO₃ + 0.1 M CH₃COOH produces fewer, slower CO₂ gas bubbles.",
           },
-          cameraOrbit: "0deg 74deg 0.44m",
-          cameraTarget: "0m 0.095m 0m",
+          cameraOrbit: "0deg 74deg 0.58m",
+          cameraTarget: "0m 0.12m 0m",
           cameraLabel: { id: "Tabung Makro", en: "Macro Tube" },
         },
         {
@@ -657,7 +769,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             id: "H₂CO₃ terurai menjadi 1 H₂O dan 1 gas CO₂↑; 1 Ca²⁺ terhidrasi & 2 [CH₃COO]⁻ larut bebas.",
             en: "H₂CO₃ splits into 1 H₂O and 1 rising CO₂↑; 1 hydrated Ca²⁺ & 2 [CH₃COO]⁻ move freely.",
           },
-          cameraOrbit: "0deg 74deg 0.44m",
+          cameraOrbit: "0deg 74deg 0.58m",
           cameraTarget: "0m 0.105m 0m",
           cameraLabel: { id: "Produk & 1 CO₂↑", en: "Products & 1 CO₂↑" },
         },
@@ -970,6 +1082,9 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
             reveal="auto"
             environment-image="neutral"
             camera-controls
+            disable-zoom
+            min-camera-orbit="auto auto 0.1m"
+            max-camera-orbit="auto auto 2.6m"
             interaction-prompt="none"
             autoplay
             shadow-intensity="1"
@@ -1255,7 +1370,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div
                   key="ar3-both-left"
                   slot="hotspot-ar3-both-left"
-                  data-position={currentTime < 8.0 ? "-0.065 0.176 0.03" : "-0.130 0.168 0.03"}
+                  data-position={currentTime < 8.0 ? "-0.065 0.176 0.03" : "-0.165 0.245 0.03"}
                   data-normal="0 0 1"
                   style={{ display: ar3AcidMode === "both" ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-rose-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-rose-800 shadow-sm"
@@ -1267,7 +1382,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div
                   key="ar3-both-right"
                   slot="hotspot-ar3-both-right"
-                  data-position={currentTime < 8.0 ? "0.065 0.176 0.03" : "0.130 0.168 0.03"}
+                  data-position={currentTime < 8.0 ? "0.065 0.176 0.03" : "0.165 0.245 0.03"}
                   data-normal="0 0 1"
                   style={{ display: ar3AcidMode === "both" ? "inline-block" : "none" }}
                   className="pointer-events-none rounded-full border border-emerald-300 bg-white/95 px-2 py-0.5 text-[10px] font-bold text-emerald-800 shadow-sm"
@@ -1279,7 +1394,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div
                   key="ar3-s-co2"
                   slot="hotspot-ar3-s-co2"
-                  data-position="-0.012 0.175 0.025"
+                  data-position="-0.012 0.265 0.025"
                   data-normal="0 0 1"
                   style={{
                     display:
@@ -1295,7 +1410,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                 <div
                   key="ar3-s-ions"
                   slot="hotspot-ar3-s-ions"
-                  data-position="0.062 0.105 0.04"
+                  data-position="0.062 0.150 0.04"
                   data-normal="0 0 1"
                   style={{
                     display:
@@ -1672,8 +1787,8 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
           </div>
           <p className="mt-1">
             {lang === "id"
-              ? "Kiri (asal HNO₃): [H₃O]⁺ (atas) & [NO₃]⁻ (bawah). Kanan (asal NaOH): [OH]⁻ (atas) & Na⁺ silver doff (bawah). Saat bereaksi, atom O pada [OH]⁻ menempel pada H milik [H₃O]⁺ dan langsung membentuk 2 H₂O netral, sementara [NO₃]⁻ & Na⁺ tetap bebas sebagai ion penonton."
-              : "Left (from HNO₃): [H₃O]⁺ (top) & [NO₃]⁻ (bottom). Right (from NaOH): [OH]⁻ (top) & matte silver Na⁺ (bottom). During reaction, [OH]⁻ oxygen contacts [H₃O]⁺ hydrogen to immediately form 2 neutral H₂O molecules while [NO₃]⁻ & Na⁺ drift freely as spectator ions."}
+              ? "Kiri (asal HNO₃): [H₃O]⁺ (atas) & [NO₃]⁻ (bawah). Kanan (asal NaOH): [OH]⁻ (atas) & Na⁺ ungu (bawah). Saat bereaksi, atom O pada [OH]⁻ menempel pada H milik [H₃O]⁺ dan langsung membentuk 2 H₂O netral, sementara [NO₃]⁻ & Na⁺ tetap bebas sebagai ion penonton."
+              : "Left (from HNO₃): [H₃O]⁺ (top) & [NO₃]⁻ (bottom). Right (from NaOH): [OH]⁻ (top) & violet Na⁺ (bottom). During reaction, [OH]⁻ oxygen contacts [H₃O]⁺ hydrogen to immediately form 2 neutral H₂O molecules while [NO₃]⁻ & Na⁺ drift freely as spectator ions."}
           </p>
         </div>
       )}
@@ -1911,7 +2026,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   selectAr3Mode("hno3");
                 } else {
                   replayAnimation();
-                  applyCameraPreset("full", "0deg 74deg 0.44m", "0m 0.095m 0m");
+                  applyCameraPreset("full", "0deg 74deg 0.58m", "0m 0.12m 0m");
                 }
               }}
               className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100"
@@ -1972,7 +2087,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
                   selectAr3Mode("ch3cooh");
                 } else {
                   replayAnimation();
-                  applyCameraPreset("full", "0deg 74deg 0.44m", "0m 0.095m 0m");
+                  applyCameraPreset("full", "0deg 74deg 0.58m", "0m 0.12m 0m");
                 }
               }}
               className="mt-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
@@ -2025,7 +2140,7 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.h2o}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
-              <div className="font-bold text-slate-700">Na⁺</div>
+              <div className="font-bold text-violet-700">Na⁺</div>
               <div className="font-mono font-bold text-[#102a24]">{ar4Metrics.na}</div>
             </div>
             <div className="rounded-lg bg-[#f8fbfa] px-2 py-1.5">
