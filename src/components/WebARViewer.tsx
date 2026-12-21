@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { ChemistryModule, Lang, ProcessStage } from "@/data/modules";
 import type { ModelViewerElement } from "@/types/model-viewer";
+import { StructureGlyph, hasStructureGlyph } from "./StructureGlyph";
 
 interface WebARViewerProps {
   moduleData: ChemistryModule;
@@ -2242,19 +2243,27 @@ export function WebARViewer({ moduleData, lang, onAr2AcidChange }: WebARViewerPr
         <h3 className="text-xs font-bold tracking-wide text-[#4a6660] uppercase">
           {lang === "id" ? "Keterangan Struktur Molekul & Ion" : "Molecule & Ion Structure Legend"}
         </h3>
-        <ul className="mt-2.5 flex flex-wrap gap-2.5">
+        <ul className="mt-2.5 grid grid-cols-1 gap-2.5 @[420px]:grid-cols-2 @[760px]:grid-cols-3">
           {moduleData.atomLegend.map((item) => (
             <li
               key={item.symbol}
-              className="inline-flex items-center gap-2 rounded-full border border-[#d5e2df] bg-[#f8fbfa] px-3 py-1 text-xs"
+              className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-[#d5e2df] bg-white p-2.5"
             >
-              <span
-                className="inline-block h-3.5 w-3.5 rounded-full border border-black/15"
-                style={{ backgroundColor: item.color }}
-                aria-hidden="true"
-              />
-              <span className="font-bold text-[#102a24]">{item.symbol}</span>
-              <span className="text-[#4a6660]">{item.label[lang]}</span>
+              {hasStructureGlyph(item.symbol) ? (
+                <span className="flex min-h-16 min-w-[5.5rem] shrink-0 items-center justify-center rounded-lg bg-[#f8fbfa] px-2 py-1">
+                  <StructureGlyph symbol={item.symbol} />
+                </span>
+              ) : (
+                <span
+                  className="inline-block h-4 w-4 shrink-0 rounded-full border border-black/15"
+                  style={{ backgroundColor: item.color }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-[#102a24]">{item.symbol}</span>
+                <span className="block text-xs leading-snug text-[#4a6660]">{item.label[lang]}</span>
+              </span>
             </li>
           ))}
         </ul>
